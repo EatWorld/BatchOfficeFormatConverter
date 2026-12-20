@@ -1,176 +1,136 @@
-# Office旧格式批量转换工具 (DOC转DOCX, XLS转XLSX)
+# Office 旧格式批量转换工具 / Batch Office Format Converter
 
-## 简介
-本工具提供了一个现代化的图形用户界面（GUI），帮助用户批量将指定目录及其子目录下的旧版 Microsoft Office 文件（`.doc` 和 `.xls`）转换为现代格式（`.docx` 和 `.xlsx`）。工具支持中英文双语界面，具有直观的操作界面和实时的转换进度显示。
-**兼容WPS文档及表格，WPS文件均可转换。**
-
-## 我为什么会写这个软件(Q&A)
-
-#### 问：为什么要费心把旧的 `.doc` 和 `.xls` 文件转换成新的 `.docx` 和 `.xlsx` 格式？它们不是都能用吗？
-
-**答**：**因为现在的AI知识库，不支持DOC/XLS等旧格式！** 而且旧版本安全性、文件大小、功能支持和长期兼容性都很差劲。随着人工智能 (AI) 的飞速发展，您所有的文档，特别是包含了大量结构化数据的表格，正在从简单的文件转变为**您个人知识库的核心数据资产**。将它们转换为现代格式，是确保这些宝贵数据能够被未来 AI 工具充分利用的关键一步。
-
-### 总结
-
-| 特性 | 旧格式 (`.doc`, `.xls`) | 新格式 (`.docx`, `.xlsx`) | 优势说明 |
-| :--- | :--- | :--- | :--- |
-| **AI 兼容性** | 差 (二进制“黑匣子”) | **高 (结构化XML, AI友好)** | **让个人文档成为未来AI的知识库** |
-| **文件大小** | 较大 | **更小 (基于XML压缩)** | 节省空间，传输更快 |
-| **安全性** | 宏风险高，结构脆弱 | **更高 (宏分离，结构稳健)** | 防止宏病毒，文件不易完全损坏 |
-| **功能支持** | 仅支持旧功能 | **支持全部新功能** | 可使用最新的函数、图表和工具 |
-| **兼容性** | 逐渐被淘汰 | **国际标准，面向未来** | 保证长期可访问性和跨平台能力 |
-
-
-## 功能特性
-
-### 🖥️ 现代化GUI界面
-- **双语支持**: 支持中文和英文界面切换
-- **现代化设计**: 采用现代扁平化设计风格，界面美观易用
-- **实时进度**: 显示转换进度条和详细统计信息
-- **日志系统**: 实时显示转换日志，支持日志保存和清除
-![软件界面截图](docs/images/1748713054120.jpg)
-### 📁 文件转换功能
-1. **格式转换**:
-   - Microsoft Word 文档: `.doc` 转换为 `.docx`
-   - Microsoft Excel 表格: `.xls` 转换为 `.xlsx`
-   - 支持选择性转换（可单独选择DOC或XLS转换）
-
-2. **时间戳保留**:
-   - 可选择是否保留原文件的创建时间、最后访问时间和最后修改时间
-   - 智能重试机制处理文件占用情况
-
-3. **原文件处理**:
-   - **默认保留原件（推荐）**: 转换完成后原件保留在原位，不自动移动或删除
-   - **备份到默认文件夹**: 显式勾选后，将本次成功转换且已校验发布的原件按相对目录移动到"旧格式文件"文件夹
-   - **备份到自定义文件夹**: 用户可指定备份位置（禁止与输入目录相同）
-   - **转换后直接删除原件（原“覆盖”）**: 须显式二次确认，仅在本次成功转换且校验发布后生效；跳过、失败、冲突时绝不删除
-
-### 🔧 智能处理
-- **递归处理**: 自动遍历指定目录及其所有子目录
-- **智能跳过**: 自动检测并跳过密码保护文件和损坏文件
-- **错误处理**: 完善的错误处理机制，确保程序稳定运行
-- **幂等性**: 重复运行安全，已转换文件不会重复处理
-
-### 📊 实时监控
-- **进度条**: 显示当前转换进度
-- **统计信息**: 实时显示可转换文件数、已转换数、跳过数和错误数
-- **状态指示**: 清晰的状态指示器显示当前操作状态
-- **详细日志**: 完整的操作日志，包括成功、警告和错误信息
-
-## 系统要求
-- **操作系统**: Windows (使用 `win32com` 与 Microsoft Office 交互)
-- **Python版本**: Python 3.x
-- **依赖库**:
-  - `pywin32`: 用于与Windows COM对象交互
-  - `tkinter`: GUI界面库（Python内置）
-  - 安装命令: `pip install pywin32`
-- **软件**: **已安装并已激活的** Microsoft Office (Word 和 Excel 2007或更高版本)
-
-## 安装与使用 
-
-### 0. WINDOWS的应用程序版本
-没有安装pyhon的用户，建议直接使用WINDOWS的应用程序版本：OfficeConverter.exe
-
-### 1. PY环境准备
-```bash
-# 安装依赖
-pip install pywin32
-```
-
-### 2. PY运行程序
-```bash
-# 运行GUI主程序（推荐 v2.1）
-python office_converter_gui-V2.1.py
-
-# 或运行兼容旧版 GUI（v2.0）
-python office_converter_gui.py
-
-# 或运行命令行版本（默认保留原件）
-python office_converter.py --dir "你的目录"
-# 如需归档原件（保留相对目录）
-python office_converter.py --dir "你的目录" --archive
-
-# 或使用批处理文件（Windows，支持含空格和中文路径）
-启动GUI转换工具.bat
-```
-
-### 3. 使用步骤
-1. **选择源目录**: 点击"浏览"按钮选择要转换的文件夹
-2. **配置转换选项**:
-   - 选择要转换的文件类型（DOC/XLS）
-   - 选择是否保留时间戳
-   - 选择原文件处理方式
-3. **开始转换**: 点击"开始转换"按钮
-4. **监控进度**: 查看进度条和日志信息
-5. **完成**: 转换完成后会显示统计结果
-
-## 界面预览
-
-![软件界面截图](docs/images/1748459334414.jpg)
-
-### 主界面功能区域
-- **左侧控制面板**: 目录选择、转换选项、原文件处理设置
-- **右侧日志区域**: 实时转换日志显示
-- **底部状态栏**: 进度条、状态指示和统计信息
-- **顶部菜单**: 语言切换、帮助信息
-
-### 转换选项说明
-- **DOC转换**: 将.doc文件转换为.docx格式
-- **XLS转换**: 将.xls文件转换为.xlsx格式
-- **保留时间戳**: 保持原文件的时间属性
-- **原文件处理**:
-  - 备份到默认文件夹（推荐）
-  - 将旧格式文件备份到自定义文件夹
-  - 转换后直接覆盖原文件
-
-## 注意事项
-- 运行前建议关闭所有 Microsoft Office 应用程序
-- **强烈建议在处理重要数据前进行备份**
-- 确保 Microsoft Office 已完全激活
-- 建议将工作目录添加到 Office 的"受信任位置"
-- 以管理员身份运行可避免权限问题
-
-## 常见问题
-
-### 依赖问题
-**Q: 提示 `ModuleNotFoundError: No module named 'win32com'`**
-A: 安装pywin32库：`pip install pywin32`
-
-### Office相关
-**Q: 转换时出现COM错误**
-A: 
-1. 确保 Microsoft Office 已完全激活
-2. 将工作目录添加到Office受信任位置
-3. 关闭所有Office程序后重试
-
-### 权限问题
-**Q: 文件移动失败，提示权限不足**
-A: 以管理员身份运行程序
-
-## 文件结构
-```
-BatchOfficeFormatConverter/
-├── office_converter_gui-V2.1.py # GUI主程序（推荐）
-├── office_converter_gui.py      # GUI兼容旧版（v2.0）
-├── office_converter.py          # 命令行版本
-├── office_safety.py             # 共享原件安全、扫描、临时发布与归档模块
-├── tests/test_p0_safety.py      # P0 回归测试
-├── 启动GUI转换工具.bat          # Windows批处理启动文件
-├── README.md                    # 说明文档
-└── docs/                        # 文档目录
-    └── images/                  # 图片资源
-        └── gui-screenshot.png   # 界面截图
-```
-
-## 版本信息
-- **当前版本**: GUI v2.1
-- **Python兼容**: Python 3.x
-- **Office兼容**: Microsoft Office 2007及以上版本，WPS所有版本
-- **最后更新**: 添加了现代化GUI界面，支持双语切换和实时进度监控
-
-## 开源协议
-本项目采用 MIT 协议开源，欢迎贡献代码和反馈问题。
+[中文](#中文说明) | [English](#english)
 
 ---
 
-**提示**: 如果您喜欢这个工具，请给项目点个⭐Star，这对我们很重要！
+## 中文说明
+
+### 简介
+本工具提供基于 Python + Tkinter 的图形界面（GUI）与命令行工具（CLI），用于将指定目录及其子目录下的旧版 Microsoft Office 文件（`.doc`、`.xls`）批量转换为现代格式（`.docx`、`.xlsx`）。支持中英文双语界面、实时进度监控与原件安全保护。
+
+**当前版本**：`v2.1.1`（P0 原件安全保护与稳定性修复）
+
+### 核心特性（v2.1.1）
+- **原件安全第一**：
+  - 默认**保留原件**，不再自动移动或删除原始文件。
+  - 目标文件已存在时严格跳过，绝不移动或删除原件。
+  - 仅在本次成功转换、关闭文档、通过 OOXML/ZIP 完整性校验并无覆盖发布后，才允许按用户显式选择执行归档或删除。
+  - 归档保留相对目录结构（如 `甲/合同.doc`、`乙/合同.doc` 不会相互冲突），禁止归档目录与输入目录相同。
+  - 删除（原“覆盖”）模式须经用户显式二次确认。
+- **取消与稳定性**：
+  - 基于 `threading.Event` 的多检查点取消保护；保存过程中或发布成功后取消，不再执行后续原件处理，自动清理临时目录。
+  - 不可变任务配置快照：运行期间禁用配置控件与语言菜单，防止中途误改模式或触发 `TclError`。
+  - 非阻塞安全退出：关闭窗口时先确认，再等待后台线程清理完成后销毁窗口。
+- **Office/WPS 实例隔离**：
+  - 优先使用 `DispatchEx` 创建独立 COM 实例。
+  - 若无法确认实例为本次任务独享，立即停止转换并提示保存关闭已打开的 Office/WPS 后重试，绝不触碰或关闭用户原有会话。
+- **双语界面与时间戳保留**：
+  - 支持中文 / English 界面切换（默认中文）。
+  - 可选保留原文件创建、访问与修改时间。
+
+### 运行方式
+```bash
+# 安装依赖
+pip install pywin32
+
+# 推荐：运行 v2.1.1 GUI 主程序（支持带空格和中文路径）
+python office_converter_gui-V2.1.py
+# 或双击 Windows 批处理启动器
+启动GUI转换工具.bat
+
+# 兼容旧版 GUI（v2.0）
+python office_converter_gui.py
+
+# 命令行版本（默认保留原件）
+python office_converter.py --dir "你的目录"
+# 显式开启归档（保留相对目录）
+python office_converter.py --dir "你的目录" --archive
+# 查看版本
+python office_converter.py --version
+```
+
+### 测试
+```bash
+# 自动化回归测试（使用临时目录与模拟 COM，不接触真实文档）
+python -m unittest discover -s tests -p "test_p0_*.py" -v
+
+# 手动实机转换验证（请先关闭所有已打开的 WPS/Office 窗口）
+python tests/manual_live_conversion_test.py
+```
+
+### 文件结构
+```text
+BatchOfficeFormatConverter/
+├── office_converter_gui-V2.1.py      # GUI 主程序（推荐）
+├── office_converter_gui.py           # GUI 兼容旧版（v2.0）
+├── office_converter.py               # 命令行版本
+├── office_safety.py                  # 共享安全保护、扫描、临时发布、归档与 COM 隔离模块
+├── tests/
+│   ├── test_p0_safety.py             # 原件安全、取消与配置快照测试
+│   ├── test_p0_gui_tk.py             # 真实 Tkinter 交互回归测试
+│   ├── test_p0_com_isolation.py      # COM 实例隔离与共享实例零调用测试
+│   └── manual_live_conversion_test.py # 独立手动实机验证脚本
+├── 启动GUI转换工具.bat               # Windows 启动脚本
+├── CHANGELOG.md                      # 中英双语更新日志
+└── README.md                         # 说明文档
+```
+
+---
+
+## English
+
+### Overview
+A lightweight Windows desktop utility (Python + Tkinter GUI and CLI) that recursively converts legacy Microsoft Office files (`.doc`, `.xls`) into modern Open XML formats (`.docx`, `.xlsx`). It supports bilingual UI (Chinese default / English), real-time progress tracking, and strict original-file safety guarantees.
+
+**Current version**: `v2.1.1` (P0 original-file safety and stability release)
+
+### Key Features (v2.1.1)
+- **Original File Safety First**:
+  - Defaults to **keeping original files** untouched (no automatic move or delete).
+  - Strictly skips when target already exists — never moves or deletes originals on skip, failure, conflict, or cancellation.
+  - Converts into an isolated same-volume temporary directory (`.bofc_tmp_*`), validates ZIP integrity, `[Content_Types].xml`, and required XML parts (`word/document.xml` / `xl/workbook.xml`), and publishes atomically without overwriting existing targets.
+  - Archives preserve relative directory structure (e.g., `A/contract.doc` and `B/contract.doc` never collide). Archive root cannot equal source root.
+  - Cross-volume archiving verifies both file size and SHA-256 before removing source.
+  - Delete mode (overwrite) requires explicit confirmation before starting.
+- **Cancellation & UI Stability**:
+  - Multi-checkpoint `threading.Event` cancellation prevents original deletion/archiving after stop and cleans up staging directories.
+  - Immutable per-run configuration snapshot prevents UI changes from altering an active job; config controls and the Language menu are disabled while running.
+  - Non-blocking safe window close waits for background cleanup without freezing the UI thread.
+  - All pending Tkinter `after()` timers are cancelled before window destruction.
+- **Office / WPS Instance Isolation**:
+  - Prefers `DispatchEx` to create an isolated COM instance.
+  - If ownership cannot be confirmed (visible window, open documents, or fallback to `Dispatch`), conversion stops immediately with a bilingual prompt — never calling `Open`, `SaveAs`, `Close`, or `Quit` on a user's running session.
+
+### Usage
+```bash
+# Install dependency
+pip install pywin32
+
+# Recommended: launch GUI v2.1.1 (safe with spaces and Unicode paths)
+python office_converter_gui-V2.1.py
+# Or double-click the Windows launcher
+启动GUI转换工具.bat
+
+# Legacy GUI (v2.0)
+python office_converter_gui.py
+
+# CLI (keeps originals by default)
+python office_converter.py --dir "your/folder"
+# Explicitly archive originals while preserving relative paths
+python office_converter.py --dir "your/folder" --archive
+# Show version
+python office_converter.py --version
+```
+
+### Testing
+```bash
+# Automated regression suite (synthetic samples + fake COM, touches no user files)
+python -m unittest discover -s tests -p "test_p0_*.py" -v
+
+# Standalone live conversion verification (close all running Office/WPS windows first)
+python tests/manual_live_conversion_test.py
+```
+
+### License Notice
+Please refer to the repository commit history and author statement before redistributing. Upstream dependencies (`pywin32`, etc.) retain their respective licenses.
