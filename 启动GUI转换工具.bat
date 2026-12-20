@@ -21,8 +21,8 @@ if errorlevel 1 (
 echo 正在启动GUI界面...
 echo.
 
-REM 运行GUI程序
-python "%~dp0run_gui.py"
+REM 运行GUI程序（主入口：带版本号的 v2.1 源码）
+python "%~dp0office_converter_gui-V2.1.py"
 
 REM 如果程序异常退出，显示错误信息
 if errorlevel 1 (

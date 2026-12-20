@@ -8,9 +8,25 @@ import pywintypes
 import time
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, scrolledtext
-from threading import Thread
+from threading import Event, Thread
 import queue
 from datetime import datetime
+
+from office_safety import (
+    APP_VERSION,
+    ConversionConfig,
+    DEFAULT_ARCHIVE_DIR_NAME,
+    cleanup_staging_dir,
+    create_isolated_office_app,
+    create_staging_dir,
+    handle_original_file,
+    publish_without_overwrite,
+    safe_quit_office_app,
+    scan_convertible_files,
+    set_file_times_safe,
+    validate_archive_dir,
+    validate_ooxml_file,
+)
 
 # 现代化主题配色
 COLORS = {
@@ -49,7 +65,7 @@ class OfficeConverterGUI:
         self.convert_doc = tk.BooleanVar(value=True)
         self.convert_xls = tk.BooleanVar(value=True)
         self.preserve_timestamps = tk.BooleanVar(value=True)
-        self.archive_originals = tk.BooleanVar(value=True)
+        self.archive_originals = tk.BooleanVar(value=False)
         self.custom_archive_dir = tk.StringVar()
         self.use_custom_archive = tk.BooleanVar(value=False)
         self.overwrite_original = tk.BooleanVar(value=False)
@@ -59,41 +75,56 @@ class OfficeConverterGUI:
         self.log_queue = queue.Queue()
         self.progress_queue = queue.Queue()
         self.stats_queue = queue.Queue()
-        
+        self.ui_queue = queue.Queue()
+
         # 转换状态
+        self.cancel_event = Event()
+        self.conversion_thread = None
+        self.active_config = None
+        self._disabled_widgets_backup = []
+        self._current_language = "中文"
+        self._closing = False
         self.is_converting = False
         self.total_files = 0
         self.converted_files = 0
         self.skipped_files = 0
         self.error_files = 0
+        self.archive_error_files = 0
+        self.conflict_files = 0
         
         self.create_menu()
         self.create_widgets()
         self.setup_layout()
         
+        # 定时任务 ID 记录（退出前取消，防止 invalid command name 提示）
+        self._log_after_id = None
+        self._init_stats_after_id = None
+        self._close_poll_after_id = None
+
         # 启动日志更新定时器
-        self.root.after(100, self.update_log)
-        
+        self._log_after_id = self.root.after(100, self.update_log)
+
         # 初始化底部统计显示（在create_widgets之后）
-        self.root.after(200, self.init_stats_display)
+        self._init_stats_after_id = self.root.after(200, self.init_stats_display)
         
     def create_menu(self):
         """创建菜单栏"""
-        menubar = tk.Menu(self.root)
-        self.root.config(menu=menubar)
+        self.menubar = tk.Menu(self.root)
+        self.root.config(menu=self.menubar)
         
         # 帮助菜单（左侧）
-        self.help_menu = tk.Menu(menubar, tearoff=0)
-        menubar.add_cascade(label="帮助", menu=self.help_menu)
+        self.help_menu = tk.Menu(self.menubar, tearoff=0)
+        self.menubar.add_cascade(label="帮助", menu=self.help_menu)
         self.help_menu.add_command(label="使用帮助", command=self.show_help_wrapper)
         self.help_menu.add_separator()
         self.help_menu.add_command(label="关于", command=self.show_about_wrapper)
         
         # 语言菜单（右侧）
-        language_menu = tk.Menu(menubar, tearoff=0)
-        menubar.add_cascade(label="Language", menu=language_menu)
-        language_menu.add_radiobutton(label="中文", variable=self.language, value="中文", command=self.change_language)
-        language_menu.add_radiobutton(label="English", variable=self.language, value="English", command=self.change_language)
+        self.language_menu = tk.Menu(self.menubar, tearoff=0)
+        self.menubar.add_cascade(label="Language", menu=self.language_menu)
+        self.language_menu_index = 1
+        self.language_menu.add_radiobutton(label="中文", variable=self.language, value="中文", command=self.change_language)
+        self.language_menu.add_radiobutton(label="English", variable=self.language, value="English", command=self.change_language)
         
     def show_help(self):
         """显示帮助信息"""
@@ -127,7 +158,7 @@ class OfficeConverterGUI:
          """显示关于信息"""
          about_text = """📄 Office格式批量转换工具
 
-版本：2.1
+版本：2.1.1
  作者：张鑫鑫
  单位：蚌埠市蚌山区燕山乡人民政府
  
@@ -182,7 +213,7 @@ class OfficeConverterGUI:
         """显示英文关于信息"""
         about_text = """📄 Office Format Batch Converter
 
-Version: 2.1
+Version: 2.1.1
 Author: Zhang Xinxin
 Organization: Yanshan Township People's Government, Bengshan District, Bengbu City
 
@@ -220,28 +251,39 @@ https://github.com/EatWorld/BatchOfficeFormatConverter
             self.show_about()
     
     def change_language(self):
-        """切换语言"""
+        """切换语言（转换运行中或停止清理中禁止切换）"""
+        if self.is_task_running():
+            # 回滚语言变量，绝不重建控件或破坏正在运行的任务状态
+            self.language.set(self._current_language)
+            self.log_message("⚠️ 转换正在进行中，已阻止切换语言，请等待任务结束后重试。")
+            return
         selected_lang = self.language.get()
         if selected_lang == "English":
             self.update_interface_language("English")
         else:
             self.update_interface_language("中文")
-    
+
     def update_interface_language(self, lang):
-        """更新界面语言"""
+        """更新界面语言（含独立防重入保护）"""
+        if self.is_task_running():
+            self.language.set(self._current_language)
+            self.log_message("⚠️ 转换正在进行中，已阻止切换语言。")
+            return
         if lang == "English":
             # 更新窗口标题
             self.root.title("Office File Batch Converter")
             
             # 重新创建界面
             self.recreate_interface_english()
+            self._current_language = "English"
+            self.language.set("English")
             
             # 更新菜单标签
             try:
                 menubar = self.root.nametowidget(self.root['menu'])
                 menubar.entryconfig(0, label="Help")
                 menubar.entryconfig(1, label="Language")
-            except:
+            except Exception:
                 pass
         else:
             # 更新窗口标题
@@ -249,13 +291,15 @@ https://github.com/EatWorld/BatchOfficeFormatConverter
             
             # 重新创建界面
             self.recreate_interface_chinese()
+            self._current_language = "中文"
+            self.language.set("中文")
             
             # 更新菜单标签
             try:
                 menubar = self.root.nametowidget(self.root['menu'])
                 menubar.entryconfig(0, label="帮助")
                 menubar.entryconfig(1, label="Language")
-            except:
+            except Exception:
                 pass
     
     def recreate_interface_english(self):
@@ -1002,6 +1046,8 @@ https://github.com/EatWorld/BatchOfficeFormatConverter
         # Progress bar
         self.progress_bar = ttk.Progressbar(
             content_frame,
+            variable=self.progress_var,
+            maximum=100,
             mode='determinate',
             length=400
         )
@@ -1011,15 +1057,25 @@ https://github.com/EatWorld/BatchOfficeFormatConverter
         stats_frame = tk.Frame(content_frame, bg=COLORS['surface'])
         stats_frame.pack(fill="x")
         
+        # Status label (keep reference valid in English UI)
+        self.status_label = tk.Label(
+            stats_frame,
+            text="✅ Ready",
+            font=("Microsoft YaHei", 10, "bold"),
+            fg=COLORS['secondary'],
+            bg=COLORS['surface']
+        )
+        self.status_label.pack(side="left")
+
         # Statistics labels
         self.stats_label = tk.Label(
             stats_frame,
-            text="Ready",
+            text="📈 Convertible: 0 | ✅ Converted: 0 | ⏭️ Skipped: 0 | ❌ Errors: 0",
             font=("Microsoft YaHei", 9),
-            fg=COLORS['text'],
+            fg=COLORS['text_light'],
             bg=COLORS['surface']
         )
-        self.stats_label.pack(side="left")
+        self.stats_label.pack(side="right")
         
         # Status indicators
         status_frame = tk.Frame(stats_frame, bg=COLORS['surface'])
@@ -1220,41 +1276,186 @@ https://github.com/EatWorld/BatchOfficeFormatConverter
         self.log_queue.put(message)
         
     def update_progress(self, current, total):
-        """更新进度条和统计信息"""
+        """线程安全地更新进度条和统计信息"""
         if total > 0:
             progress = (current / total) * 100
             self.progress_queue.put(progress)
-            # 更新统计信息
-            stats_text = f"📈 可转换文件: {total} | 🔄 进度: {current}/{total} | ✅ 已转换: {self.converted_files} | ⏭️ 跳过: {self.skipped_files} | ❌ 错误: {self.error_files}"
+            stats_text = (
+                f"📈 可转换文件: {total} | 🔄 进度: {current}/{total} | "
+                f"✅ 已转换: {self.converted_files} | ⏭️ 跳过: {self.skipped_files} | "
+                f"⚠️ 冲突: {self.conflict_files} | ❌ 错误: {self.error_files} | "
+                f"📁 归档失败: {self.archive_error_files}"
+            )
             self.stats_queue.put(stats_text)
-            self.root.update_idletasks()
-            
+
+    def _schedule_ui(self, fn):
+        """将 UI 更新回调投递到主线程队列，避免后台线程直接操作 Tkinter 控件"""
+        if hasattr(self, "ui_queue") and self.ui_queue is not None:
+            self.ui_queue.put(fn)
+
+    def _is_cancelled(self):
+        cancel_ev = getattr(self, "cancel_event", None)
+        if cancel_ev is not None and cancel_ev.is_set():
+            return True
+        return not getattr(self, "is_converting", True)
+
+    def _set_config_controls_enabled(self, enabled):
+        """转换期间禁用左侧配置控件，结束后恢复原状态"""
+        if not hasattr(self, "left_frame") or self.left_frame is None:
+            return
+        if not enabled:
+            self._disabled_widgets_backup = []
+            stop_btn = getattr(self, "stop_button", None)
+            start_btn = getattr(self, "start_button", None)
+
+            def _disable_children(parent):
+                for child in parent.winfo_children():
+                    if child in (stop_btn, start_btn):
+                        continue
+                    if isinstance(child, (tk.Entry, tk.Button, tk.Checkbutton, tk.Radiobutton)):
+                        try:
+                            prev_state = str(child.cget("state"))
+                            self._disabled_widgets_backup.append((child, prev_state))
+                            child.config(state=tk.DISABLED)
+                        except tk.TclError:
+                            pass
+                    _disable_children(child)
+
+            _disable_children(self.left_frame)
+        else:
+            for widget, prev_state in self._disabled_widgets_backup:
+                try:
+                    widget.config(state=prev_state)
+                except tk.TclError:
+                    pass
+            self._disabled_widgets_backup = []
+
+    def is_task_running(self):
+        """任务是否正在运行或正在停止清理中（不依赖按钮状态）。"""
+        t = getattr(self, "conversion_thread", None)
+        return bool(getattr(self, "is_converting", False) or (t is not None and t.is_alive()))
+
+    def _set_language_menu_enabled(self, enabled):
+        menubar = getattr(self, "menubar", None)
+        idx = getattr(self, "language_menu_index", None)
+        if menubar is None or idx is None:
+            return
+        try:
+            menubar.entryconfig(idx, state=tk.NORMAL if enabled else tk.DISABLED)
+        except tk.TclError:
+            pass
+
+    def _safe_set_status(self, text, fg):
+        lbl = getattr(self, "status_label", None)
+        if lbl is not None:
+            try:
+                if lbl.winfo_exists():
+                    lbl.config(text=text, fg=fg)
+            except tk.TclError:
+                pass
+
+    def _safe_config_button(self, attr, **kwargs):
+        btn = getattr(self, attr, None)
+        if btn is not None:
+            try:
+                if btn.winfo_exists():
+                    btn.config(**kwargs)
+            except tk.TclError:
+                pass
+
+    def _cancel_after_jobs(self):
+        """取消所有尚未执行的 after() 定时任务。"""
+        for attr in ("_log_after_id", "_init_stats_after_id", "_close_poll_after_id"):
+            job_id = getattr(self, attr, None)
+            if job_id is not None:
+                try:
+                    self.root.after_cancel(job_id)
+                except (tk.TclError, Exception):
+                    pass
+                setattr(self, attr, None)
+
+    def _destroy_root_safely(self):
+        self._cancel_after_jobs()
+        try:
+            if self.root.winfo_exists():
+                self.root.destroy()
+        except tk.TclError:
+            pass
+
+    def on_closing(self):
+        """安全关闭窗口：任务运行中先确认，再非阻塞等待后台资源释放后销毁。"""
+        if self.is_task_running():
+            if not messagebox.askokcancel("退出确认", "转换正在进行中，确定要停止任务并等待清理完成后退出吗？"):
+                return
+            self._closing = True
+            self.cancel_event.set()
+            self.is_converting = False
+            self._safe_set_status("⏸️ 正在停止并等待清理完成...", COLORS['warning'])
+            self._safe_config_button("stop_button", state=tk.DISABLED, bg=COLORS['border'])
+            self._poll_close_when_idle()
+        else:
+            self._destroy_root_safely()
+
+    def _poll_close_when_idle(self):
+        t = getattr(self, "conversion_thread", None)
+        if t is not None and t.is_alive():
+            try:
+                if self.root.winfo_exists():
+                    self._close_poll_after_id = self.root.after(50, self._poll_close_when_idle)
+            except tk.TclError:
+                pass
+            return
+        self._destroy_root_safely()
+
     def update_log(self):
-        """更新日志显示"""
+        """在主线程中处理日志、进度、统计和 UI 回调队列"""
+        self._log_after_id = None
+        if getattr(self, "_closing", False):
+            return
+        try:
+            if not self.root.winfo_exists():
+                return
+        except tk.TclError:
+            return
+
         try:
             while True:
                 message = self.log_queue.get_nowait()
-                self.log_text.insert(tk.END, message + "\n")
-                self.log_text.see(tk.END)
-        except queue.Empty:
+                if self.log_text.winfo_exists():
+                    self.log_text.insert(tk.END, message + "\n")
+                    self.log_text.see(tk.END)
+        except (queue.Empty, tk.TclError):
             pass
-            
+
         try:
             while True:
                 progress = self.progress_queue.get_nowait()
                 self.progress_var.set(progress)
-        except queue.Empty:
+        except (queue.Empty, tk.TclError):
             pass
-            
+
         try:
             while True:
                 stats_text = self.stats_queue.get_nowait()
-                self.stats_label.config(text=stats_text)
-        except queue.Empty:
+                if self.stats_label.winfo_exists():
+                    self.stats_label.config(text=stats_text)
+        except (queue.Empty, tk.TclError):
             pass
-            
+
+        if hasattr(self, "ui_queue"):
+            try:
+                while True:
+                    callback = self.ui_queue.get_nowait()
+                    callback()
+            except (queue.Empty, tk.TclError):
+                pass
+
         # 继续定时更新
-        self.root.after(100, self.update_log)
+        try:
+            if not getattr(self, "_closing", False) and self.root.winfo_exists():
+                self._log_after_id = self.root.after(100, self.update_log)
+        except tk.TclError:
+            pass
         
     def clear_log(self):
         self.log_text.delete(1.0, tk.END)
@@ -1274,6 +1475,10 @@ https://github.com/EatWorld/BatchOfficeFormatConverter
                 messagebox.showerror("错误", f"保存日志失败: {e}")
                 
     def start_conversion(self):
+        if self.is_task_running():
+            self.log_message("⚠️ 已有转换任务正在运行或正在停止，请勿重复启动。")
+            return
+
         if not self.source_dir.get():
             messagebox.showerror("错误", "请选择要转换的目录")
             return
@@ -1285,108 +1490,219 @@ https://github.com/EatWorld/BatchOfficeFormatConverter
         if not self.convert_doc.get() and not self.convert_xls.get():
             messagebox.showerror("错误", "请至少选择一种转换类型")
             return
+
+        if self.use_custom_archive.get():
+            if not self.custom_archive_dir.get():
+                messagebox.showerror("错误", "请先选择自定义备份文件夹")
+                return
+            ok, reason = validate_archive_dir(self.source_dir.get(), self.custom_archive_dir.get())
+            if not ok:
+                messagebox.showerror("错误", reason)
+                return
+
+        if self.overwrite_original.get():
+            confirmed = messagebox.askyesno(
+                "确认删除原文件",
+                "您选择了「转换后直接覆盖原文件」。\n\n"
+                "• 仅在本次成功转换、校验并发布新文件后才会删除原文件。\n"
+                "• 跳过、失败或目标冲突时不会删除原文件。\n"
+                "• 含宏文档转换后可能丢失宏，删除操作不可撤销。\n\n"
+                "确定继续吗？",
+            )
+            if not confirmed:
+                return
             
-        # 更新UI状态
+        # 生成不可变任务配置快照（运行期间不再重读界面变量）
+        config = self.build_conversion_config()
+        self.active_config = config
+
+        # 更新UI状态与取消事件
+        self.cancel_event.clear()
         self.is_converting = True
-        self.start_button.config(state=tk.DISABLED, bg=COLORS['border'])
-        self.stop_button.config(state=tk.NORMAL, bg=COLORS['danger'])
-        self.status_label.config(text="🔄 正在转换...", fg=COLORS['warning'])
+        self._set_config_controls_enabled(False)
+        self._set_language_menu_enabled(False)
+        self._safe_config_button("start_button", state=tk.DISABLED, bg=COLORS['border'])
+        self._safe_config_button("stop_button", state=tk.NORMAL, bg=COLORS['danger'])
+        self._safe_set_status("🔄 正在转换...", COLORS['warning'])
         self.progress_var.set(0)
-        
+
         # 清空统计
         self.total_files = 0
         self.converted_files = 0
         self.skipped_files = 0
         self.error_files = 0
-        
+        self.archive_error_files = 0
+        self.conflict_files = 0
+
         # 初始化统计显示
-        initial_stats = "📈 可转换文件: 0 | 🔄 进度: 0/0 | ✅ 已转换: 0 | ⏭️ 跳过: 0 | ❌ 错误: 0"
+        initial_stats = "📈 可转换文件: 0 | 🔄 进度: 0/0 | ✅ 已转换: 0 | ⏭️ 跳过: 0 | ⚠️ 冲突: 0 | ❌ 错误: 0 | 📁 归档失败: 0"
         self.stats_queue.put(initial_stats)
-        
-        # 在新线程中执行转换
-        self.conversion_thread = Thread(target=self.run_conversion, daemon=True)
+
+        # 在新线程中执行转换（传入不可变配置快照）
+        self.conversion_thread = Thread(target=self.run_conversion, args=(config,), daemon=True)
         self.conversion_thread.start()
-        
+
     def stop_conversion(self):
+        self.cancel_event.set()
         self.is_converting = False
         self.status_label.config(text="⏸️ 正在停止...", fg=COLORS['warning'])
-        
-    def run_conversion(self):
+
+    def run_conversion(self, config=None):
+        cfg = config if config is not None else self.build_conversion_config()
         try:
-            self.log_message(f"🚀 开始转换目录: {self.source_dir.get()}")
-            
-            # 创建归档文件夹
-            old_files_path = None
-            if self.archive_originals.get():
-                old_files_path = self.create_old_files_folder(self.source_dir.get())
-            elif self.use_custom_archive.get() and self.custom_archive_dir.get():
-                old_files_path = self.custom_archive_dir.get()
+            self.log_message(f"🚀 开始转换目录: {cfg.source_dir}")
+
+            old_files_path = cfg.archive_dir
+            if cfg.original_mode == "archive" and old_files_path:
                 if not os.path.exists(old_files_path):
                     try:
                         os.makedirs(old_files_path)
-                        self.log_message(f"创建自定义备份文件夹: {old_files_path}")
+                        self.log_message(f"创建备份文件夹: {old_files_path}")
                     except OSError as e:
-                        self.log_message(f"错误：无法创建自定义备份文件夹 '{old_files_path}': {e}")
+                        self.log_message(f"错误：无法创建备份文件夹 '{old_files_path}': {e}")
                         old_files_path = None
-            elif self.overwrite_original.get():
-                self.log_message("⚠️ 注意：将直接覆盖原文件，不进行备份")
-                
-            # 统计文件数量
-            self.count_files()
-            self.log_message(f"📊 统计完成，共找到 {self.total_files} 个文件需要转换")
-            
-            # 初始化统计显示
-            self.update_stats()
-            
-            current_file = 0
-            
-            # 转换DOC文件
-            if self.convert_doc.get():
-                current_file = self.convert_doc_files(self.source_dir.get(), old_files_path, current_file)
-                
-            # 转换XLS文件
-            if self.convert_xls.get():
-                current_file = self.convert_xls_files(self.source_dir.get(), old_files_path, current_file)
-                
-            if self.is_converting:
-                self.log_message("🎉 转换完成！")
-                self.status_label.config(text="✅ 转换完成", fg=COLORS['secondary'])
-                # 显示完成提示弹窗
-                completion_message = f"转换任务已完成！\n\n📊 转换统计：\n• 可转换文件数：{self.total_files}\n• 成功转换：{self.converted_files}\n• 跳过文件：{self.skipped_files}\n• 错误文件：{self.error_files}"
-                messagebox.showinfo("转换完成", completion_message)
+            elif cfg.original_mode == "delete":
+                self.log_message("⚠️ 注意：已确认删除模式，仅在本次成功发布后删除原件")
             else:
-                self.log_message("⏹️ 转换已停止")
-                self.status_label.config(text="⏹️ 已停止", fg=COLORS['text_light'])
-                
-        except Exception as e:
-            self.log_message(f"❌ 转换过程中发生错误: {e}")
-            self.status_label.config(text="❌ 转换失败", fg=COLORS['danger'])
-        finally:
-            # 重置转换状态
-            self.is_converting = False
-            # 恢复UI状态
-            self.start_button.config(state=tk.NORMAL, bg=COLORS['secondary'])
-            self.stop_button.config(state=tk.DISABLED, bg=COLORS['border'])
+                self.log_message("ℹ️ 原件策略：保留原件")
+
+            effective_cfg = ConversionConfig(
+                source_dir=cfg.source_dir,
+                convert_doc=cfg.convert_doc,
+                convert_xls=cfg.convert_xls,
+                preserve_timestamps=cfg.preserve_timestamps,
+                original_mode=cfg.original_mode if (cfg.original_mode != "archive" or old_files_path) else "keep",
+                archive_dir=old_files_path,
+                excluded_dirs=cfg.excluded_dirs,
+            )
+
+            # 统计文件数量（使用与执行相同的快照配置）
+            self.count_files(config=effective_cfg)
+            self.log_message(f"📊 统计完成，共找到 {self.total_files} 个文件需要转换")
             self.update_stats()
-            
-    def count_files(self):
-        """统计需要转换的文件数量"""
-        self.total_files = 0
-        for root, _, files in os.walk(self.source_dir.get()):
-            for file in files:
-                if file.lower().endswith('.doc') and self.convert_doc.get():
-                    self.total_files += 1
-                elif file.lower().endswith('.xls') and self.convert_xls.get():
-                    self.total_files += 1
-                    
+
+            current_file = 0
+
+            if effective_cfg.convert_doc and not self._is_cancelled():
+                current_file = self.convert_doc_files(
+                    effective_cfg.source_dir,
+                    effective_cfg.archive_dir,
+                    current_file,
+                    config=effective_cfg,
+                )
+
+            if effective_cfg.convert_xls and not self._is_cancelled():
+                current_file = self.convert_xls_files(
+                    effective_cfg.source_dir,
+                    effective_cfg.archive_dir,
+                    current_file,
+                    config=effective_cfg,
+                )
+
+            if not self._is_cancelled():
+                self.log_message("🎉 转换完成！")
+                completion_message = (
+                    f"转换任务已完成！\n\n📊 转换统计：\n"
+                    f"• 可转换文件数：{self.total_files}\n"
+                    f"• 成功转换：{self.converted_files}\n"
+                    f"• 跳过文件：{self.skipped_files}\n"
+                    f"• 目标冲突：{self.conflict_files}\n"
+                    f"• 转换错误：{self.error_files}\n"
+                    f"• 归档失败：{self.archive_error_files}"
+                )
+                self._schedule_ui(lambda: self._safe_set_status("✅ 转换完成", COLORS['secondary']))
+                self._schedule_ui(lambda msg=completion_message: messagebox.showinfo("转换完成", msg))
+            else:
+                self.log_message("⏹️ 转换已停止（未执行的原件处理已取消）")
+                self._schedule_ui(lambda: self._safe_set_status("⏹️ 已停止", COLORS['text_light']))
+
+        except Exception as e:
+            err_text = str(e)
+            self.log_message(f"❌ 转换过程中发生错误: {err_text}")
+            self._schedule_ui(lambda: self._safe_set_status("❌ 转换失败", COLORS['danger']))
+        finally:
+            self.is_converting = False
+            self.active_config = None
+            self.update_stats()
+            self._schedule_ui(lambda: self._set_config_controls_enabled(True))
+            self._schedule_ui(lambda: self._set_language_menu_enabled(True))
+            self._schedule_ui(lambda: self._safe_config_button("start_button", state=tk.NORMAL, bg=COLORS['secondary']))
+            self._schedule_ui(lambda: self._safe_config_button("stop_button", state=tk.DISABLED, bg=COLORS['border']))
+
+    def build_conversion_config(self, source_dir=None, archive_dir=None):
+        """构建不可变的任务配置快照。"""
+        src = source_dir if source_dir is not None else self.source_dir.get()
+        mode = self._get_original_handling_mode()
+        resolved_archive = archive_dir
+        if resolved_archive is None and mode == "archive":
+            if self.use_custom_archive.get() and self.custom_archive_dir.get():
+                resolved_archive = self.custom_archive_dir.get()
+            elif self.archive_originals.get() and src:
+                resolved_archive = os.path.join(src, DEFAULT_ARCHIVE_DIR_NAME)
+
+        excluded = []
+        if src:
+            excluded.append(os.path.join(src, DEFAULT_ARCHIVE_DIR_NAME))
+        if resolved_archive:
+            excluded.append(resolved_archive)
+
+        return ConversionConfig(
+            source_dir=src,
+            convert_doc=bool(self.convert_doc.get()),
+            convert_xls=bool(self.convert_xls.get()),
+            preserve_timestamps=bool(self.preserve_timestamps.get()),
+            original_mode=mode,
+            archive_dir=resolved_archive,
+            excluded_dirs=tuple(excluded),
+        )
+
+    def _get_original_handling_mode(self):
+        if hasattr(self, "overwrite_original") and self.overwrite_original.get():
+            return "delete"
+        if self.archive_originals.get() or self.use_custom_archive.get():
+            return "archive"
+        return "keep"
+
+    def _get_excluded_dirs(self, old_files_path=None):
+        excluded = []
+        src_dir = self.source_dir.get()
+        if src_dir:
+            excluded.append(os.path.join(src_dir, DEFAULT_ARCHIVE_DIR_NAME))
+        if self.use_custom_archive.get() and self.custom_archive_dir.get():
+            excluded.append(self.custom_archive_dir.get())
+        if old_files_path:
+            excluded.append(old_files_path)
+        return excluded
+
+    def count_files(self, config=None):
+        """统一扫描并统计需要转换的文件数量（排除归档、临时目录及 ~$ 文件）"""
+        if config is not None:
+            targets = scan_convertible_files(
+                config.source_dir,
+                include_doc=config.convert_doc,
+                include_xls=config.convert_xls,
+                excluded_dirs=config.excluded_dirs,
+            )
+        else:
+            targets = scan_convertible_files(
+                self.source_dir.get(),
+                include_doc=self.convert_doc.get(),
+                include_xls=self.convert_xls.get(),
+                excluded_dirs=self._get_excluded_dirs(),
+            )
+        self.total_files = len(targets)
+
     def update_stats(self):
         """更新统计信息"""
-        stats_text = f"📈 可转换文件: {self.total_files} | ✅ 已转换: {self.converted_files} | ⏭️ 跳过: {self.skipped_files} | ❌ 错误: {self.error_files}"
+        stats_text = (
+            f"📈 可转换文件: {self.total_files} | ✅ 已转换: {self.converted_files} | "
+            f"⏭️ 跳过: {self.skipped_files} | ⚠️ 冲突: {self.conflict_files} | "
+            f"❌ 错误: {self.error_files} | 📁 归档失败: {self.archive_error_files}"
+        )
         self.stats_queue.put(stats_text)
-        
+
     def create_old_files_folder(self, source_directory):
-        old_files_folder_name = "旧格式文件"
-        old_files_path = os.path.join(source_directory, old_files_folder_name)
+        old_files_path = os.path.join(source_directory, DEFAULT_ARCHIVE_DIR_NAME)
         if not os.path.exists(old_files_path):
             try:
                 os.makedirs(old_files_path)
@@ -1395,302 +1711,375 @@ https://github.com/EatWorld/BatchOfficeFormatConverter
                 self.log_message(f"错误：无法创建文件夹 '{old_files_path}': {e}")
                 return None
         return old_files_path
-        
-    def set_file_times(self, target_path, source_path):
-        if not self.preserve_timestamps.get():
+
+    def set_file_times(self, target_path, source_path, preserve_timestamps=None):
+        should_preserve = self.preserve_timestamps.get() if preserve_timestamps is None else preserve_timestamps
+        if not should_preserve:
             return
-            
-        max_retries = 5
-        retry_delay = 0.5
-        
-        for attempt in range(max_retries):
-            try:
-                source_stat = os.stat(source_path)
-                win_creation_time = pywintypes.Time(source_stat.st_ctime)
-                win_access_time = pywintypes.Time(source_stat.st_atime)
-                win_modify_time = pywintypes.Time(source_stat.st_mtime)
-                
-                handle = win32file.CreateFile(
-                    target_path,
-                    win32con.GENERIC_WRITE,
-                    win32con.FILE_SHARE_READ | win32con.FILE_SHARE_WRITE,
-                    None,
-                    win32con.OPEN_EXISTING,
-                    win32con.FILE_ATTRIBUTE_NORMAL,
-                    None
-                )
-                win32file.SetFileTime(handle, win_creation_time, win_access_time, win_modify_time)
-                win32file.CloseHandle(handle)
-                return
-            except pywintypes.error as e:
-                if e.winerror == 32 and attempt < max_retries - 1:
-                    time.sleep(retry_delay)
-                else:
-                    self.log_message(f"警告: 无法设置时间戳 {os.path.basename(target_path)}: {e}")
-                    return
-            except Exception as e:
-                self.log_message(f"警告: 设置时间戳时发生错误: {e}")
-                return
-                
-    def convert_doc_files(self, source_directory, old_files_path, current_file):
-        if not self.is_converting:
+        set_file_times_safe(target_path, source_path, log_fn=self.log_message)
+
+    def convert_doc_files(self, source_directory, old_files_path, current_file, config=None):
+        if self._is_cancelled():
             return current_file
-            
+
+        cfg = config if config is not None else self.build_conversion_config(
+            source_dir=source_directory,
+            archive_dir=old_files_path,
+        )
+        mode = cfg.original_mode
+        archive_root = cfg.archive_dir
+        excluded_dirs = cfg.excluded_dirs
+        preserve_ts = cfg.preserve_timestamps
+        cancel_ev = getattr(self, "cancel_event", None)
+
         self.log_message("开始处理 DOC 文件...")
         word_app = None
-        
+        owns_word = False
+        targets = scan_convertible_files(
+            source_directory,
+            include_doc=True,
+            include_xls=False,
+            excluded_dirs=excluded_dirs,
+        )
+        if not targets:
+            self.log_message("未找到需要转换的 DOC 文件，不启动 Word/WPS。")
+            return current_file
+
         try:
             pythoncom.CoInitializeEx(pythoncom.COINIT_APARTMENTTHREADED)
-            word_app = win32com.client.Dispatch("Word.Application")
+            word_app, owns_word = create_isolated_office_app(
+                win32com.client, "Word.Application", log_fn=self.log_message
+            )
+            if not owns_word:
+                self.log_message(
+                    "❌ 无法确认 Word/WPS 实例为本次任务独享，已安全停止 DOC 转换。"
+                    "请先保存并关闭已打开的 Word/WPS 后重试。"
+                    " (Cannot confirm exclusive Word/WPS instance. Please save and close it, then retry.)"
+                )
+                return current_file
             word_app.Visible = False
             word_app.DisplayAlerts = 0
-            
-            for root, _, files in os.walk(source_directory):
-                if not self.is_converting:
+
+            for _, doc_file_path in targets:
+                # 检查点 1：每个文件开始前检查取消状态
+                if self._is_cancelled():
+                    self.log_message("⏹️ 检测到取消指令，停止处理后续 DOC 文件")
                     break
-                    
-                normalized_root = os.path.normpath(root)
-                if old_files_path:
-                    normalized_old_files_path = os.path.normpath(old_files_path)
-                    if normalized_root == normalized_old_files_path or normalized_root.startswith(normalized_old_files_path + os.sep):
-                        continue
-                        
-                for file in files:
-                    if not self.is_converting:
+
+                current_file += 1
+                self.update_progress(current_file, self.total_files)
+                docx_file_path = os.path.normpath(os.path.splitext(doc_file_path)[0] + ".docx")
+                file = os.path.basename(doc_file_path)
+                self.log_message(f"处理: {doc_file_path}")
+
+                if not os.path.exists(doc_file_path):
+                    self.log_message(f"跳过（文件不存在）: {doc_file_path}")
+                    self.skipped_files += 1
+                    self.update_stats()
+                    continue
+
+                if os.path.exists(docx_file_path):
+                    self.log_message(f"跳过（目标文件已存在，保留原件）: {docx_file_path}")
+                    self.skipped_files += 1
+                    self.update_stats()
+                    continue
+
+                doc = None
+                staging_dir = None
+                converted_ok = False
+                published_ok = False
+
+                try:
+                    staging_dir, staged_output = create_staging_dir(docx_file_path)
+                    normalized_doc_path = doc_file_path.replace('/', '\\')
+                    doc = word_app.Documents.Open(normalized_doc_path, ReadOnly=True, PasswordDocument="")
+                    doc.SaveAs2(staged_output, FileFormat=12)
+                    doc.Close(SaveChanges=0)
+                    doc = None
+
+                    # 检查点 2：Office 保存并关闭后检查取消状态
+                    if self._is_cancelled():
+                        self.log_message(f"⏹️ 任务已取消，放弃发布并清理临时文件: {doc_file_path}")
                         break
-                        
-                    if file.lower().endswith(".doc") and not file.lower().startswith("~"):
-                        current_file += 1
-                        self.update_progress(current_file, self.total_files)
-                        
-                        doc_file_path = os.path.join(root, file)
-                        docx_file_path = os.path.join(root, os.path.splitext(file)[0] + ".docx")
-                        
-                        # 规范化文件路径，处理特殊字符
-                        doc_file_path = os.path.normpath(doc_file_path)
-                        docx_file_path = os.path.normpath(docx_file_path)
-                        
-                        self.log_message(f"处理: {doc_file_path}")
-                        
-                        doc = None
-                        should_move_original = False
-                        
+
+                    valid, reason = validate_ooxml_file(staged_output, "doc")
+                    if not valid:
+                        self.log_message(f"错误（输出校验失败，已保留原件）: {doc_file_path} - {reason}")
+                        self.error_files += 1
+                        self.update_stats()
+                        continue
+
+                    # 检查点 3：最终发布目标文件前检查取消状态
+                    if self._is_cancelled():
+                        self.log_message(f"⏹️ 任务已取消，放弃发布并保留原件: {doc_file_path}")
+                        break
+
+                    pub_status, pub_msg = publish_without_overwrite(staged_output, docx_file_path)
+                    if pub_status == "conflict":
+                        self.log_message(f"冲突（已保留原件与现有目标）: {pub_msg}")
+                        self.conflict_files += 1
+                        self.update_stats()
+                        continue
+                    if pub_status != "published":
+                        self.log_message(f"错误（发布失败，已保留原件）: {pub_msg}")
+                        self.error_files += 1
+                        self.update_stats()
+                        continue
+
+                    converted_ok = True
+                    published_ok = True
+                    self.log_message(f"转换成功: {docx_file_path}")
+                    self.set_file_times(docx_file_path, doc_file_path, preserve_timestamps=preserve_ts)
+                    self.converted_files += 1
+                    self.update_stats()
+
+                except pythoncom.com_error as ce:
+                    error_message = str(ce).lower()
+                    if "password" in error_message or "密码" in error_message:
+                        self.log_message(f"跳过（密码保护，保留原件）: {doc_file_path}")
+                    else:
+                        self.log_message(f"跳过（无法打开，保留原件）: {doc_file_path} - {ce}")
+                    self.skipped_files += 1
+                    self.update_stats()
+                except Exception as e:
+                    self.log_message(f"错误（已保留原件）: {doc_file_path} - {e}")
+                    self.error_files += 1
+                    self.update_stats()
+                finally:
+                    if doc:
                         try:
-                            # 检查文件是否真实存在
-                            if not os.path.exists(doc_file_path):
-                                self.log_message(f"跳过（文件不存在）: {doc_file_path}")
-                                continue
-                                
-                            if os.path.exists(docx_file_path):
-                                self.log_message(f"跳过（目标文件已存在）: {docx_file_path}")
-                                should_move_original = True
-                                self.skipped_files += 1
-                                self.update_stats()
-                            else:
-                                # 使用原始路径，但确保路径格式正确
-                                normalized_doc_path = doc_file_path.replace('/', '\\')
-                                doc = word_app.Documents.Open(normalized_doc_path, ReadOnly=True, PasswordDocument="")
-                                doc.SaveAs2(docx_file_path, FileFormat=12)
-                                doc.Close(SaveChanges=0)
-                                doc = None
-                                self.log_message(f"转换成功: {docx_file_path}")
-                                self.set_file_times(docx_file_path, doc_file_path)
-                                should_move_original = True
-                                self.converted_files += 1
-                                self.update_stats()
-                                
-                        except pythoncom.com_error as ce:
-                            error_message = str(ce).lower()
-                            if "password" in error_message or "密码" in error_message:
-                                self.log_message(f"跳过（密码保护）: {doc_file_path}")
-                            else:
-                                self.log_message(f"跳过（无法打开）: {doc_file_path} - {ce}")
-                            self.skipped_files += 1
-                            self.update_stats()
-                        except Exception as e:
-                            self.log_message(f"错误: {doc_file_path} - {e}")
-                            self.error_files += 1
-                            self.update_stats()
-                        finally:
-                            if doc:
-                                try:
-                                    doc.Close(SaveChanges=0)
-                                except:
-                                    pass
-                                    
-                            if should_move_original:
-                                if self.overwrite_original.get():
-                                    # 直接覆盖原文件
-                                    if os.path.exists(doc_file_path):
-                                        try:
-                                            os.remove(doc_file_path)
-                                            self.log_message(f"已覆盖: {file}")
-                                        except Exception as e_remove:
-                                            self.log_message(f"删除原文件失败: {doc_file_path} - {e_remove}")
-                                elif (self.archive_originals.get() or self.use_custom_archive.get()) and old_files_path:
-                                    # 备份原文件
-                                    if os.path.exists(doc_file_path):
-                                        try:
-                                            shutil.move(doc_file_path, os.path.join(old_files_path, file))
-                                            self.log_message(f"已备份: {file}")
-                                        except Exception as e_move:
-                                            self.log_message(f"备份失败: {doc_file_path} - {e_move}")
-                                        
+                            doc.Close(SaveChanges=0)
+                        except Exception:
+                            pass
+                    if staging_dir:
+                        cleanup_staging_dir(staging_dir)
+
+                # 检查点 4：执行归档或删除原件前检查取消状态
+                if converted_ok and published_ok:
+                    if self._is_cancelled():
+                        self.log_message(f"⏹️ 任务已取消，已发布成果保留，跳过原件处理: {doc_file_path}")
+                        break
+
+                    status, detail = handle_original_file(
+                        doc_file_path,
+                        source_directory,
+                        mode=mode,
+                        archive_root=archive_root,
+                        conversion_succeeded=converted_ok,
+                        target_published=published_ok,
+                        cancel_event=cancel_ev,
+                    )
+                    if status == "archived":
+                        self.log_message(f"已备份: {detail}")
+                    elif status == "deleted":
+                        self.log_message(f"已覆盖（删除原件）: {file}")
+                    elif status == "archive_error":
+                        self.archive_error_files += 1
+                        self.log_message(f"归档/原件处理失败（已保留成果和原件）: {detail}")
+                        self.update_stats()
+
         except Exception as e:
             self.log_message(f"DOC转换过程中发生错误: {e}")
         finally:
-            if word_app:
-                try:
-                    word_app.Quit(SaveChanges=0)
-                except:
-                    pass
+            safe_quit_office_app(word_app, owns_word, prog_id="Word.Application", log_fn=self.log_message)
             try:
                 pythoncom.CoUninitialize()
-            except:
+            except Exception:
                 pass
-                
+
         return current_file
-        
-    def convert_xls_files(self, source_directory, old_files_path, current_file):
-        if not self.is_converting:
+
+    def convert_xls_files(self, source_directory, old_files_path, current_file, config=None):
+        if self._is_cancelled():
             return current_file
-            
+
+        cfg = config if config is not None else self.build_conversion_config(
+            source_dir=source_directory,
+            archive_dir=old_files_path,
+        )
+        mode = cfg.original_mode
+        archive_root = cfg.archive_dir
+        excluded_dirs = cfg.excluded_dirs
+        preserve_ts = cfg.preserve_timestamps
+        cancel_ev = getattr(self, "cancel_event", None)
+
         self.log_message("开始处理 XLS 文件...")
         excel_app = None
-        
+        owns_excel = False
+        targets = scan_convertible_files(
+            source_directory,
+            include_doc=False,
+            include_xls=True,
+            excluded_dirs=excluded_dirs,
+        )
+        if not targets:
+            self.log_message("未找到需要转换的 XLS 文件，不启动 Excel/WPS。")
+            return current_file
+
         try:
             pythoncom.CoInitializeEx(pythoncom.COINIT_APARTMENTTHREADED)
-            excel_app = win32com.client.Dispatch("Excel.Application")
+            excel_app, owns_excel = create_isolated_office_app(
+                win32com.client, "Excel.Application", log_fn=self.log_message
+            )
+            if not owns_excel:
+                self.log_message(
+                    "❌ 无法确认 Excel/WPS 实例为本次任务独享，已安全停止 XLS 转换。"
+                    "请先保存并关闭已打开的 Excel/WPS 后重试。"
+                    " (Cannot confirm exclusive Excel/WPS instance. Please save and close it, then retry.)"
+                )
+                return current_file
             excel_app.DisplayAlerts = False
-            
-            for root, _, files in os.walk(source_directory):
-                if not self.is_converting:
+
+            for _, xls_file_path in targets:
+                # 检查点 1：每个文件开始前检查取消状态
+                if self._is_cancelled():
+                    self.log_message("⏹️ 检测到取消指令，停止处理后续 XLS 文件")
                     break
-                    
-                normalized_root = os.path.normpath(root)
-                if old_files_path:
-                    normalized_old_files_path = os.path.normpath(old_files_path)
-                    if normalized_root == normalized_old_files_path or normalized_root.startswith(normalized_old_files_path + os.sep):
-                        continue
-                        
-                for file in files:
-                    if not self.is_converting:
-                        break
-                        
-                    if file.lower().endswith(".xls") and not file.lower().startswith("~"):
-                        current_file += 1
-                        self.update_progress(current_file, self.total_files)
-                        
-                        xls_file_path = os.path.join(root, file)
-                        xlsx_file_path = os.path.join(root, os.path.splitext(file)[0] + ".xlsx")
-                        
-                        # 规范化文件路径，处理特殊字符
-                        xls_file_path = os.path.normpath(xls_file_path)
-                        xlsx_file_path = os.path.normpath(xlsx_file_path)
-                        
-                        self.log_message(f"处理: {xls_file_path}")
-                        
+
+                current_file += 1
+                self.update_progress(current_file, self.total_files)
+                xlsx_file_path = os.path.normpath(os.path.splitext(xls_file_path)[0] + ".xlsx")
+                file = os.path.basename(xls_file_path)
+                self.log_message(f"处理: {xls_file_path}")
+
+                if not os.path.exists(xls_file_path):
+                    self.log_message(f"跳过（文件不存在）: {xls_file_path}")
+                    self.skipped_files += 1
+                    self.update_stats()
+                    continue
+
+                if os.path.exists(xlsx_file_path):
+                    self.log_message(f"跳过（目标文件已存在，保留原件）: {xlsx_file_path}")
+                    self.skipped_files += 1
+                    self.update_stats()
+                    continue
+
+                workbook = None
+                staging_dir = None
+                converted_ok = False
+                published_ok = False
+
+                try:
+                    staging_dir, staged_output = create_staging_dir(xlsx_file_path)
+                    normalized_xls_path = xls_file_path.replace('/', '\\')
+                    workbook = excel_app.Workbooks.Open(
+                        normalized_xls_path,
+                        UpdateLinks=0,
+                        ReadOnly=True,
+                        Format=None,
+                        Password="",
+                        IgnoreReadOnlyRecommended=True,
+                    )
+                    if hasattr(workbook, "HasPassword") and workbook.HasPassword:
+                        self.log_message(f"跳过（密码保护，保留原件）: {xls_file_path}")
+                        workbook.Close(SaveChanges=False)
                         workbook = None
-                        should_move_original = False
-                        
+                        self.skipped_files += 1
+                        self.update_stats()
+                        continue
+
+                    workbook.SaveAs(staged_output, FileFormat=51)
+                    workbook.Close(SaveChanges=False)
+                    workbook = None
+
+                    # 检查点 2：Office 保存并关闭后检查取消状态
+                    if self._is_cancelled():
+                        self.log_message(f"⏹️ 任务已取消，放弃发布并清理临时文件: {xls_file_path}")
+                        break
+
+                    valid, reason = validate_ooxml_file(staged_output, "xls")
+                    if not valid:
+                        self.log_message(f"错误（输出校验失败，已保留原件）: {xls_file_path} - {reason}")
+                        self.error_files += 1
+                        self.update_stats()
+                        continue
+
+                    # 检查点 3：最终发布目标文件前检查取消状态
+                    if self._is_cancelled():
+                        self.log_message(f"⏹️ 任务已取消，放弃发布并保留原件: {xls_file_path}")
+                        break
+
+                    pub_status, pub_msg = publish_without_overwrite(staged_output, xlsx_file_path)
+                    if pub_status == "conflict":
+                        self.log_message(f"冲突（已保留原件与现有目标）: {pub_msg}")
+                        self.conflict_files += 1
+                        self.update_stats()
+                        continue
+                    if pub_status != "published":
+                        self.log_message(f"错误（发布失败，已保留原件）: {pub_msg}")
+                        self.error_files += 1
+                        self.update_stats()
+                        continue
+
+                    converted_ok = True
+                    published_ok = True
+                    self.log_message(f"转换成功: {xlsx_file_path}")
+                    self.set_file_times(xlsx_file_path, xls_file_path, preserve_timestamps=preserve_ts)
+                    self.converted_files += 1
+                    self.update_stats()
+
+                except pythoncom.com_error as ce:
+                    error_message = str(ce).lower()
+                    if "password" in error_message or "密码" in error_message:
+                        self.log_message(f"跳过（密码保护，保留原件）: {xls_file_path}")
+                    else:
+                        self.log_message(f"跳过（无法打开，保留原件）: {xls_file_path} - {ce}")
+                    self.skipped_files += 1
+                    self.update_stats()
+                except Exception as e:
+                    self.log_message(f"错误（已保留原件）: {xls_file_path} - {e}")
+                    self.error_files += 1
+                    self.update_stats()
+                finally:
+                    if workbook:
                         try:
-                            # 检查文件是否真实存在
-                            if not os.path.exists(xls_file_path):
-                                self.log_message(f"跳过（文件不存在）: {xls_file_path}")
-                                continue
-                                
-                            if os.path.exists(xlsx_file_path):
-                                self.log_message(f"跳过（目标文件已存在）: {xlsx_file_path}")
-                                should_move_original = True
-                                self.skipped_files += 1
-                                self.update_stats()
-                            else:
-                                # 使用原始路径，但确保路径格式正确
-                                normalized_xls_path = xls_file_path.replace('/', '\\')
-                                workbook = excel_app.Workbooks.Open(
-                                    normalized_xls_path,
-                                    UpdateLinks=0,
-                                    ReadOnly=True,
-                                    Format=None,
-                                    Password="",
-                                    IgnoreReadOnlyRecommended=True
-                                )
-                                workbook.SaveAs(xlsx_file_path, FileFormat=51)
-                                workbook.Close(SaveChanges=False)
-                                workbook = None
-                                self.log_message(f"转换成功: {xlsx_file_path}")
-                                self.set_file_times(xlsx_file_path, xls_file_path)
-                                should_move_original = True
-                                self.converted_files += 1
-                                self.update_stats()
-                                
-                        except pythoncom.com_error as ce:
-                            error_message = str(ce).lower()
-                            if "password" in error_message or "密码" in error_message:
-                                self.log_message(f"跳过（密码保护）: {xls_file_path}")
-                            else:
-                                self.log_message(f"跳过（无法打开）: {xls_file_path} - {ce}")
-                            self.skipped_files += 1
-                            self.update_stats()
-                        except Exception as e:
-                            self.log_message(f"错误: {xls_file_path} - {e}")
-                            self.error_files += 1
-                            self.update_stats()
-                        finally:
-                            if workbook:
-                                try:
-                                    workbook.Close(SaveChanges=False)
-                                except:
-                                    pass
-                                    
-                            if should_move_original:
-                                if self.overwrite_original.get():
-                                    # 直接覆盖原文件
-                                    if os.path.exists(xls_file_path):
-                                        try:
-                                            os.remove(xls_file_path)
-                                            self.log_message(f"已覆盖: {file}")
-                                        except Exception as e_remove:
-                                            self.log_message(f"删除原文件失败: {xls_file_path} - {e_remove}")
-                                elif (self.archive_originals.get() or self.use_custom_archive.get()) and old_files_path:
-                                    # 备份原文件
-                                    if os.path.exists(xls_file_path):
-                                        try:
-                                            shutil.move(xls_file_path, os.path.join(old_files_path, file))
-                                            self.log_message(f"已备份: {file}")
-                                        except Exception as e_move:
-                                            self.log_message(f"备份失败: {xls_file_path} - {e_move}")
-                                        
+                            workbook.Close(SaveChanges=False)
+                        except Exception:
+                            pass
+                    if staging_dir:
+                        cleanup_staging_dir(staging_dir)
+
+                # 检查点 4：执行归档或删除原件前检查取消状态
+                if converted_ok and published_ok:
+                    if self._is_cancelled():
+                        self.log_message(f"⏹️ 任务已取消，已发布成果保留，跳过原件处理: {xls_file_path}")
+                        break
+
+                    status, detail = handle_original_file(
+                        xls_file_path,
+                        source_directory,
+                        mode=mode,
+                        archive_root=archive_root,
+                        conversion_succeeded=converted_ok,
+                        target_published=published_ok,
+                        cancel_event=cancel_ev,
+                    )
+                    if status == "archived":
+                        self.log_message(f"已备份: {detail}")
+                    elif status == "deleted":
+                        self.log_message(f"已覆盖（删除原件）: {file}")
+                    elif status == "archive_error":
+                        self.archive_error_files += 1
+                        self.log_message(f"归档/原件处理失败（已保留成果和原件）: {detail}")
+                        self.update_stats()
+
         except Exception as e:
             self.log_message(f"XLS转换过程中发生错误: {e}")
         finally:
-            if excel_app:
-                try:
-                    excel_app.Quit()
-                except:
-                    pass
+            safe_quit_office_app(excel_app, owns_excel, prog_id="Excel.Application", log_fn=self.log_message)
             try:
                 pythoncom.CoUninitialize()
-            except:
+            except Exception:
                 pass
-                
+
         return current_file
 
 def main():
     root = tk.Tk()
     app = OfficeConverterGUI(root)
     
-    # 设置窗口关闭事件
-    def on_closing():
-        if app.is_converting:
-            if messagebox.askokcancel("退出确认", "转换正在进行中，确定要退出程序吗？"):
-                app.is_converting = False
-                root.destroy()
-        else:
-            # 没有转换时直接关闭程序
-            root.destroy()
-            
-    root.protocol("WM_DELETE_WINDOW", on_closing)
+    # 设置窗口关闭事件（非阻塞等待后台资源释放）
+    root.protocol("WM_DELETE_WINDOW", app.on_closing)
     
     # 居中显示窗口
     root.update_idletasks()

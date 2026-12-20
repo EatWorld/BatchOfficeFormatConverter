@@ -40,9 +40,10 @@
    - 智能重试机制处理文件占用情况
 
 3. **原文件处理**:
-   - **备份到默认文件夹**: 将原文件移动到"旧格式文件"文件夹
-   - **备份到自定义文件夹**: 用户可指定备份位置
-   - **转换后直接覆盖原文件**: 转换完成后删除原文件，只保留新格式文件
+   - **默认保留原件（推荐）**: 转换完成后原件保留在原位，不自动移动或删除
+   - **备份到默认文件夹**: 显式勾选后，将本次成功转换且已校验发布的原件按相对目录移动到"旧格式文件"文件夹
+   - **备份到自定义文件夹**: 用户可指定备份位置（禁止与输入目录相同）
+   - **转换后直接删除原件（原“覆盖”）**: 须显式二次确认，仅在本次成功转换且校验发布后生效；跳过、失败、冲突时绝不删除
 
 ### 🔧 智能处理
 - **递归处理**: 自动遍历指定目录及其所有子目录
@@ -78,10 +79,18 @@ pip install pywin32
 
 ### 2. PY运行程序
 ```bash
-# 运行GUI版本
+# 运行GUI主程序（推荐 v2.1）
+python office_converter_gui-V2.1.py
+
+# 或运行兼容旧版 GUI（v2.0）
 python office_converter_gui.py
 
-# 或使用批处理文件（Windows）
+# 或运行命令行版本（默认保留原件）
+python office_converter.py --dir "你的目录"
+# 如需归档原件（保留相对目录）
+python office_converter.py --dir "你的目录" --archive
+
+# 或使用批处理文件（Windows，支持含空格和中文路径）
 启动GUI转换工具.bat
 ```
 
@@ -141,14 +150,16 @@ A: 以管理员身份运行程序
 ## 文件结构
 ```
 BatchOfficeFormatConverter/
-├── office_converter_gui.py    # GUI主程序
-├── office_converter.py        # 命令行版本
-├── run_gui.py                 # GUI启动器
-├── 启动GUI转换工具.bat        # Windows批处理启动文件
-├── README.md                  # 说明文档
-└── docs/                      # 文档目录
-    └── images/                # 图片资源
-        └── gui-screenshot.png # 界面截图
+├── office_converter_gui-V2.1.py # GUI主程序（推荐）
+├── office_converter_gui.py      # GUI兼容旧版（v2.0）
+├── office_converter.py          # 命令行版本
+├── office_safety.py             # 共享原件安全、扫描、临时发布与归档模块
+├── tests/test_p0_safety.py      # P0 回归测试
+├── 启动GUI转换工具.bat          # Windows批处理启动文件
+├── README.md                    # 说明文档
+└── docs/                        # 文档目录
+    └── images/                  # 图片资源
+        └── gui-screenshot.png   # 界面截图
 ```
 
 ## 版本信息
