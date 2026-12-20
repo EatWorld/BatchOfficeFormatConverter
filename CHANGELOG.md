@@ -1,5 +1,25 @@
 # 更新日志 / Changelog
 
+## v2.3.0 — 可选 LibreOffice 后端（支持 WPS/ET/DPS/PPT）/ Optional LibreOffice Backend
+
+### 中文说明
+- 新增 `libreoffice_backend.py`，参考 MIT 许可的 `AndersonBY/wps2office` 调用模式，支持系统已安装的 LibreOffice（`soffice`）。
+- 过滤器映射：`.doc`/`.wps` → `.docx`，`.xls`/`.et` → `.xlsx`，`.ppt`/`.dps` → `.pptx`。
+- 参数列表启动（无 shell 拼接），每次转换使用独立临时 `UserInstallation`（`Path.as_uri()` 兼容中文和空格路径），默认 `180` 秒超时，超时或取消仅终止本任务子进程，绝不关闭用户已有 Office/WPS。
+- 复用 `office_safety.py`：先落同卷临时目录、校验 ZIP 及关键 XML 部件（含 `ppt/presentation.xml`），再无覆盖原子发布与原件保护。
+- CLI 新增 `--engine {office,libreoffice}` 与 `--soffice PATH`（默认仍为 `office` COM 引擎，保持轻量不改变原有行为）。
+- **验证状态**：已通过全部 53 项自动化测试（含 8 项模拟 `soffice` 测试）；由于当前环境未安装 LibreOffice，真实 `soffice` 转换保持**实验性（未实测）**状态，安装后即可直接使用。
+
+### English
+- Added `libreoffice_backend.py` (referencing the MIT-licensed `AndersonBY/wps2office` invocation pattern) to support system-installed LibreOffice (`soffice`).
+- Filter mappings: `.doc`/`.wps` → `.docx`, `.xls`/`.et` → `.xlsx`, `.ppt`/`.dps` → `.pptx`.
+- Launches with an argument list (no shell string), isolated per-task `UserInstallation` via `Path.as_uri()`, 180s default timeout, and kills only its own subprocess on timeout/cancel without touching user Office/WPS processes.
+- Reuses `office_safety.py` for same-volume staging, OOXML ZIP validation (including `ppt/presentation.xml`), non-overwriting publish, and original-file safety.
+- Added CLI flags `--engine {office,libreoffice}` and `--soffice PATH` (default remains `office` COM).
+- **Verification status**: 53/53 automated tests pass (including 8 mocked `soffice` tests). Live LibreOffice conversion is marked **experimental (not live-tested)** until LibreOffice is installed.
+
+---
+
 ## v2.2.0 — 可选本地 Markdown 批量导出 / Optional Local Markdown Export
 
 ### 中文说明

@@ -9,7 +9,7 @@
 ### 简介
 本工具提供基于 Python + Tkinter 的图形界面（GUI）与命令行工具（CLI），用于将指定目录及其子目录下的旧版 Microsoft Office 文件（`.doc`、`.xls`）批量转换为现代格式（`.docx`、`.xlsx`）。支持中英文双语界面、实时进度监控与原件安全保护。
 
-**当前版本**：`v2.1.1`（P0 原件安全保护与稳定性修复）
+**当前版本**：`v2.3.0`（原件安全保护 + 可选本地 Markdown 导出 + 可选 LibreOffice 扩展后端）
 
 ### 核心特性（v2.1.1）
 - **原件安全第一**：
@@ -46,6 +46,16 @@ python office_converter_gui.py
 python office_converter.py --dir "你的目录"
 # 显式开启归档（保留相对目录）
 python office_converter.py --dir "你的目录" --archive
+# 可选：导出本地 Markdown（需 pip install "markitdown[docx,xls,xlsx]"）
+python office_converter.py --dir "你的目录" --markdown
+# 仅导出 Markdown（不移动原件、不发布新 Office 文件）
+python office_converter.py --dir "你的目录" --markdown-only
+
+# 可选（实验性）：使用系统安装的 LibreOffice 转换 .wps/.et/.dps/.ppt
+python office_converter.py --dir "你的目录" --engine libreoffice
+# 显式指定 soffice 路径
+python office_converter.py --dir "你的目录" --engine libreoffice --soffice "C:\Program Files\LibreOffice\program\soffice.exe"
+
 # 查看版本
 python office_converter.py --version
 ```
@@ -83,7 +93,7 @@ BatchOfficeFormatConverter/
 ### Overview
 A lightweight Windows desktop utility (Python + Tkinter GUI and CLI) that recursively converts legacy Microsoft Office files (`.doc`, `.xls`) into modern Open XML formats (`.docx`, `.xlsx`). It supports bilingual UI (Chinese default / English), real-time progress tracking, and strict original-file safety guarantees.
 
-**Current version**: `v2.1.1` (P0 original-file safety and stability release)
+**Current version**: `v2.3.0` (Original Safety + Optional Local Markdown Export + Optional LibreOffice Backend)
 
 ### Key Features (v2.1.1)
 - **Original File Safety First**:
