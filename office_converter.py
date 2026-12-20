@@ -524,6 +524,8 @@ def main():
     parser.add_argument("--markdown", action="store_true", help="升级 Office 格式的同时导出本地 Markdown（需 markitdown）")
     parser.add_argument("--markdown-only", action="store_true", help="仅导出本地 Markdown，不发布 DOCX/XLSX 且不移动原件")
     parser.add_argument("--markdown-dir", default=None, help="自定义 Markdown 输出目录（默认为 <输入目录>/Markdown）")
+    parser.add_argument("--engine", choices=("office", "libreoffice"), default="office", help="转换引擎：office（默认 COM）或 libreoffice（支持 WPS/ET/DPS/PPT）")
+    parser.add_argument("--soffice", default=None, help="显式指定 LibreOffice soffice 可执行文件路径")
     args = parser.parse_args()
 
     source_dir = os.path.abspath(args.source_dir)
@@ -559,6 +561,54 @@ def main():
 
     fresh_outputs = {} if args.markdown else None
     excluded_extra = [os.path.abspath(args.markdown_dir)] if args.markdown_dir else None
+    if args.engine == "libreoffice":
+        from libreoffice_backend import LIBREOFFICE_FILTERS, convert_single_with_libreoffice, discover_soffice
+        from office_safety import is_office_temp_file, is_subpath, is_temp_dir_name
+
+        soffice_path = discover_soffice(args.soffice)
+        if not soffice_path:
+            print("错误：未找到 LibreOffice (soffice)，请先安装 LibreOffice 或通过 --soffice 指定路径。")
+            return 1
+        print(f"使用 LibreOffice 引擎: {soffice_path}")
+        excluded = [old_files_destination] if old_files_destination else [os.path.join(source_dir, DEFAULT_ARCHIVE_DIR_NAME)]
+        if args.markdown_dir:
+            excluded.append(os.path.abspath(args.markdown_dir))
+        lo_stats = {"converted": 0, "skipped": 0, "conflict": 0, "error": 0}
+        for root, dirs, files in os.walk(source_dir):
+            dirs[:] = sorted(
+                d for d in dirs
+                if not is_temp_dir_name(d) and not any(is_subpath(os.path.join(root, d), ex) for ex in excluded if ex)
+            )
+            for name in sorted(files):
+                if is_office_temp_file(name):
+                    continue
+                if os.path.splitext(name)[1].lower() not in LIBREOFFICE_FILTERS:
+                    continue
+                src_file = os.path.join(root, name)
+                res = convert_single_with_libreoffice(
+                    src_file,
+                    source_dir,
+                    soffice_path=soffice_path,
+                    original_mode="archive" if old_files_destination else "keep",
+                    archive_root=old_files_destination,
+                    log_fn=print,
+                )
+                st = res.get("status")
+                if st in lo_stats:
+                    lo_stats[st] += 1
+                if st == "converted" and fresh_outputs is not None:
+                    fresh_outputs[os.path.normpath(src_file)] = os.path.normpath(res["dst"])
+        print(f"LibreOffice 汇总：成功 {lo_stats['converted']} | 跳过 {lo_stats['skipped']} | 冲突 {lo_stats['conflict']} | 错误 {lo_stats['error']}")
+        if args.markdown:
+            export_markdown_batch(
+                source_dir,
+                markdown_root=args.markdown_dir,
+                only_markdown=False,
+                fresh_outputs=fresh_outputs,
+                excluded_dirs=excluded,
+            )
+        return 0
+
     doc_stats = convert_doc_to_docx(source_dir, old_files_destination, fresh_outputs=fresh_outputs, excluded_extra=excluded_extra)
     xls_stats = convert_xls_to_xlsx(source_dir, old_files_destination, fresh_outputs=fresh_outputs, excluded_extra=excluded_extra)
     print(
