@@ -1,5 +1,25 @@
 # 更新日志 / Changelog
 
+## v2.3.1 — 双版本 EXE（含内置 Markdown 版）与一键检测/安装 LibreOffice / Dual EXEs & LibreOffice Installer Button
+
+### 中文说明
+- 提供两个免安装单文件下载包，彻底免去手动配置 Python 依赖：
+  - **`OfficeConverter_v2.3.1.exe`**（轻量版，约 14.5 MB）：只转 `.doc`/`.xls` 直接双击用。
+  - **`OfficeConverter_v2.3.1_Full_Markdown.exe`**（完整版，内置微软 MarkItDown）：双击即可离线批量导出 Markdown，无需安装 Python 或任何依赖。
+- GUI 界面新增 **「检测/安装 LibreOffice」**（English: `Check/Install LibreOffice`）按钮：
+  - 已安装时显示 `soffice` 路径及用法提示；
+  - 未安装时引导通过 Windows 自带 `winget` 一键自动下载安装（若系统无 `winget` 则打开官方下载页）。
+- 关于弹窗版本号同步更新为 `2.3.1`。
+
+### English
+- Dual standalone EXE releases for zero-setup usage:
+  - **`OfficeConverter_v2.3.1.exe`** (Lite, ~14.5 MB): lightweight `.doc`/`.xls` converter.
+  - **`OfficeConverter_v2.3.1_Full_Markdown.exe`** (Full, bundles Microsoft MarkItDown): offline Markdown export out of the box with no Python setup.
+- Added **Check/Install LibreOffice** button in both Chinese and English GUIs: shows detected `soffice` path if installed, or offers one-click installation via Windows `winget` (falls back to official download page if `winget` is unavailable).
+- Updated About dialog version to `2.3.1`.
+
+---
+
 ## v2.3.0 — 可选 LibreOffice 后端（支持 WPS/ET/DPS/PPT）/ Optional LibreOffice Backend
 
 ### 中文说明

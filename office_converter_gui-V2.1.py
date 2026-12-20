@@ -159,7 +159,7 @@ class OfficeConverterGUI:
          """显示关于信息"""
          about_text = """📄 Office格式批量转换工具
 
-版本：2.1.1
+版本：2.3.1
  作者：张鑫鑫
  单位：蚌埠市蚌山区燕山乡人民政府
  
@@ -214,7 +214,7 @@ class OfficeConverterGUI:
         """显示英文关于信息"""
         about_text = """📄 Office Format Batch Converter
 
-Version: 2.1.1
+Version: 2.3.1
 Author: Zhang Xinxin
 Organization: Yanshan Township People's Government, Bengshan District, Bengbu City
 
@@ -671,7 +671,20 @@ https://github.com/EatWorld/BatchOfficeFormatConverter
         timestamp_cb.pack(side="left", padx=(0, 20))
 
         md_cb = self.create_modern_checkbox(convert_row2, "同时导出 Markdown（可选）", self.export_markdown)
-        md_cb.pack(side="left")
+        md_cb.pack(side="left", padx=(0, 15))
+
+        lo_btn = tk.Button(
+            convert_row2,
+            text="🔧 检测/安装 LibreOffice",
+            command=self.check_or_install_libreoffice,
+            font=("Microsoft YaHei", 9),
+            bg=COLORS['info'],
+            fg="white",
+            relief="flat",
+            padx=10,
+            cursor='hand2'
+        )
+        lo_btn.pack(side="left")
         
         # 分隔线
         separator = tk.Frame(options_frame, height=1, bg=COLORS['border'])
@@ -861,7 +874,20 @@ https://github.com/EatWorld/BatchOfficeFormatConverter
         timestamp_cb.pack(side="left", padx=(0, 20))
 
         md_cb = self.create_modern_checkbox(convert_row2, "Also Export Markdown (Optional)", self.export_markdown)
-        md_cb.pack(side="left")
+        md_cb.pack(side="left", padx=(0, 15))
+
+        lo_btn = tk.Button(
+            convert_row2,
+            text="🔧 Check/Install LibreOffice",
+            command=self.check_or_install_libreoffice,
+            font=("Microsoft YaHei", 9),
+            bg=COLORS['info'],
+            fg="white",
+            relief="flat",
+            padx=10,
+            cursor='hand2'
+        )
+        lo_btn.pack(side="left")
         
         # Separator
         separator = tk.Frame(options_frame, height=1, bg=COLORS['border'])
@@ -1687,6 +1713,69 @@ https://github.com/EatWorld/BatchOfficeFormatConverter
             export_markdown=export_md,
             markdown_dir=md_dir,
         )
+
+    def check_or_install_libreoffice(self):
+        """检测系统是否安装 LibreOffice；未安装时引导通过 winget 一键安装或打开官网。"""
+        import shutil
+        import subprocess
+        import webbrowser
+
+        try:
+            from libreoffice_backend import discover_soffice
+            soffice_path = discover_soffice()
+        except Exception as e:
+            messagebox.showerror("错误", f"检测 LibreOffice 失败：{e}")
+            return
+
+        is_en = self.language.get() == "English"
+        if soffice_path:
+            if is_en:
+                messagebox.showinfo(
+                    "LibreOffice Detected",
+                    f"LibreOffice is already installed:\n\n{soffice_path}\n\n"
+                    "You can use CLI flag: --engine libreoffice",
+                )
+            else:
+                messagebox.showinfo(
+                    "已检测到 LibreOffice",
+                    f"本机已安装 LibreOffice：\n\n{soffice_path}\n\n"
+                    "可直接通过命令行参数 --engine libreoffice 转换 .wps/.et/.dps/.ppt。",
+                )
+            return
+
+        has_winget = shutil.which("winget") is not None
+        if has_winget:
+            ask_title = "Install LibreOffice" if is_en else "安装 LibreOffice"
+            ask_msg = (
+                "LibreOffice is not installed. Run winget in a new terminal window to install it automatically?\n\n"
+                "Command: winget install --id TheDocumentFoundation.LibreOffice -e"
+                if is_en
+                else "未检测到 LibreOffice（用于转换 .wps / .et / .dps / .ppt）。\n\n"
+                "是否打开新窗口通过 Windows 自带 winget 自动下载安装？\n"
+                "命令：winget install --id TheDocumentFoundation.LibreOffice -e"
+            )
+            if messagebox.askyesno(ask_title, ask_msg):
+                try:
+                    subprocess.Popen(
+                        [
+                            "cmd",
+                            "/k",
+                            "winget install --id TheDocumentFoundation.LibreOffice -e --accept-package-agreements --accept-source-agreements",
+                        ],
+                        creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+                    )
+                    self.log_message("🚀 已启动 winget 安装 LibreOffice，请在新打开的窗口中查看进度。")
+                except Exception as e:
+                    messagebox.showerror("错误", f"启动 winget 失败：{e}")
+        else:
+            ask_title = "Download LibreOffice" if is_en else "下载 LibreOffice"
+            ask_msg = (
+                "LibreOffice is not installed and winget is unavailable. Open the official download page?"
+                if is_en
+                else "未检测到 LibreOffice，且当前系统不可用 winget。\n是否打开 LibreOffice 官方下载页面？"
+            )
+            if messagebox.askyesno(ask_title, ask_msg):
+                webbrowser.open("https://www.libreoffice.org/download/download-libreoffice/")
 
     def _get_original_handling_mode(self):
         if hasattr(self, "overwrite_original") and self.overwrite_original.get():

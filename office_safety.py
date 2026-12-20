@@ -14,7 +14,7 @@ import time
 from typing import Optional, Tuple
 import zipfile
 
-APP_VERSION = "2.3.0"
+APP_VERSION = "2.3.1"
 TEMP_DIR_PREFIX = ".bofc_tmp_"
 DEFAULT_ARCHIVE_DIR_NAME = "旧格式文件"
 
