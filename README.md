@@ -4,9 +4,10 @@
 
 [![Latest Release](https://img.shields.io/badge/release-v2.3.1-blue)](https://github.com/EatWorld/BatchOfficeFormatConverter/releases/tag/v2.3.1)
 
-> **直接下载新版程序（无需安装 Python，二选一即可）**：
-> - **轻量版（约 14.5 MB，推荐日常使用）**：[下载 `OfficeConverter_v2.3.1.exe`](https://github.com/EatWorld/BatchOfficeFormatConverter/releases/download/v2.3.1/OfficeConverter_v2.3.1.exe) —— 批量转 `.doc` / `.xls`，内置「检测/安装 LibreOffice」按钮。
-> - **完整 Markdown 版（约 62.8 MB，开箱即用）**：[下载 `OfficeConverter_v2.3.1_Full_Markdown.exe`](https://github.com/EatWorld/BatchOfficeFormatConverter/releases/download/v2.3.1/OfficeConverter_v2.3.1_Full_Markdown.exe) —— 内置微软 MarkItDown，双击即可离线导出 Markdown，不用装任何依赖。
+> **直接下载新版程序（无需安装 Python，按需选一个即可）**：
+> - **Windows 64 位轻量版（约 14.5 MB，推荐日常使用）**：[下载 `OfficeConverter_v2.3.1.exe`](https://github.com/EatWorld/BatchOfficeFormatConverter/releases/download/v2.3.1/OfficeConverter_v2.3.1.exe) —— 批量转 `.doc` / `.xls`，内置「检测/安装 LibreOffice」按钮。
+> - **Windows 64 位完整 Markdown 版（约 62.8 MB，开箱即用）**：[下载 `OfficeConverter_v2.3.1_Full_Markdown.exe`](https://github.com/EatWorld/BatchOfficeFormatConverter/releases/download/v2.3.1/OfficeConverter_v2.3.1_Full_Markdown.exe) —— 内置微软 MarkItDown，双击即可离线导出 Markdown，不用装任何依赖。
+> - **Windows 32 位轻量版（约 9.8 MB，兼容 32 位老电脑）**：[下载 `OfficeConverter_v2.3.1_win32.exe`](https://github.com/EatWorld/BatchOfficeFormatConverter/releases/download/v2.3.1/OfficeConverter_v2.3.1_win32.exe) —— 批量转 `.doc` / `.xls`（32 位不含内置 Markdown，因 `onnxruntime` 官方仅支持 64 位）。
 
 ---
 
@@ -122,7 +123,10 @@ A lightweight, offline Windows utility (Tkinter GUI, CLI, and standalone EXE) fo
 | **LibreOffice Backend (v2.3.0)** | Optional `soffice` backend supporting `.doc`/`.wps` → `.docx`, `.xls`/`.et` → `.xlsx`, `.ppt`/`.dps` → `.pptx` with isolated `UserInstallation` and timeout cleanup. | CLI `--engine libreoffice` | Experimental (mock-tested) |
 
 ### Quick Start
-- **Standalone EXE (no Python required)**: download [`OfficeConverter_v2.3.0.exe`](https://github.com/EatWorld/BatchOfficeFormatConverter/releases/download/v2.3.0/OfficeConverter_v2.3.0.exe) (~14.5 MB).
+- **Standalone EXEs (no Python required)**:
+  - 64-bit Lite (~14.5 MB): [`OfficeConverter_v2.3.1.exe`](https://github.com/EatWorld/BatchOfficeFormatConverter/releases/download/v2.3.1/OfficeConverter_v2.3.1.exe)
+  - 64-bit Full Markdown (~62.8 MB, bundles MarkItDown): [`OfficeConverter_v2.3.1_Full_Markdown.exe`](https://github.com/EatWorld/BatchOfficeFormatConverter/releases/download/v2.3.1/OfficeConverter_v2.3.1_Full_Markdown.exe)
+  - 32-bit Lite (~9.8 MB): [`OfficeConverter_v2.3.1_win32.exe`](https://github.com/EatWorld/BatchOfficeFormatConverter/releases/download/v2.3.1/OfficeConverter_v2.3.1_win32.exe)
 - **From source**:
   ```bash
   pip install pywin32
