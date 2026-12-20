@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+build/
+dist_v211/
+*.spec
