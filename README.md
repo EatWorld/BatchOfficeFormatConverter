@@ -1,89 +1,100 @@
 # Office 旧格式批量转换工具 / Batch Office Format Converter
 
-[中文](#中文说明) | [English](#english)
+[中文说明](#中文说明) | [English](#english)
+
+[![Latest Release](https://img.shields.io/badge/release-v2.3.0-blue)](https://github.com/EatWorld/BatchOfficeFormatConverter/releases/tag/v2.3.0)
+
+> **直接下载新版程序（无需安装 Python）**：前往 [GitHub Releases 下载 `OfficeConverter_v2.3.0.exe`](https://github.com/EatWorld/BatchOfficeFormatConverter/releases/download/v2.3.0/OfficeConverter_v2.3.0.exe)（约 14.5 MB，Windows 64 位）。
 
 ---
 
 ## 中文说明
 
-### 简介
-本工具提供基于 Python + Tkinter 的图形界面（GUI）与命令行工具（CLI），用于将指定目录及其子目录下的旧版 Microsoft Office 文件（`.doc`、`.xls`）批量转换为现代格式（`.docx`、`.xlsx`）。支持中英文双语界面、实时进度监控与原件安全保护。
+### 这个工具是干什么的？
+一个轻量、离线、本地运行的 Windows 批量办公文档转换工具。帮你把一个文件夹（包括所有子文件夹）里的老格式文档批量转成新格式，**默认绝不动、不删、不覆盖你的原件**，放心反复运行。
 
-**当前版本**：`v2.3.0`（原件安全保护 + 可选本地 Markdown 导出 + 可选 LibreOffice 扩展后端）
+### 全部功能一览
 
-### 核心特性（v2.1.1）
-- **原件安全第一**：
-  - 默认**保留原件**，不再自动移动或删除原始文件。
-  - 目标文件已存在时严格跳过，绝不移动或删除原件。
-  - 仅在本次成功转换、关闭文档、通过 OOXML/ZIP 完整性校验并无覆盖发布后，才允许按用户显式选择执行归档或删除。
-  - 归档保留相对目录结构（如 `甲/合同.doc`、`乙/合同.doc` 不会相互冲突），禁止归档目录与输入目录相同。
-  - 删除（原“覆盖”）模式须经用户显式二次确认。
-- **取消与稳定性**：
-  - 基于 `threading.Event` 的多检查点取消保护；保存过程中或发布成功后取消，不再执行后续原件处理，自动清理临时目录。
-  - 不可变任务配置快照：运行期间禁用配置控件与语言菜单，防止中途误改模式或触发 `TclError`。
-  - 非阻塞安全退出：关闭窗口时先确认，再等待后台线程清理完成后销毁窗口。
-- **Office/WPS 实例隔离**：
-  - 优先使用 `DispatchEx` 创建独立 COM 实例。
-  - 若无法确认实例为本次任务独享，立即停止转换并提示保存关闭已打开的 Office/WPS 后重试，绝不触碰或关闭用户原有会话。
-- **双语界面与时间戳保留**：
-  - 支持中文 / English 界面切换（默认中文）。
-  - 可选保留原文件创建、访问与修改时间。
+| 功能模块 | 具体说明 | 所在入口 | 状态 |
+|---|---|---|---|
+| **DOC → DOCX / XLS → XLSX 批量转换** | 递归扫描子目录，自动跳过 `~$` 临时文件、归档目录和已存在的同名目标；支持 Microsoft Office 与 WPS（COM 接口）。 | GUI / CLI / EXE | 已实测（WPS 环境） |
+| **原件安全保护** | **默认保留原件**；目标已存在、保存异常、校验失败、并发冲突、点击取消时绝不移动或删除原件；归档保留相对目录结构（不同子目录同名文件不会互相覆盖）；跨盘归档校验 SHA-256。 | GUI / CLI / EXE | 自动化回归已通过 |
+| **输出完整性校验** | 先写入目标同卷独立临时目录（`.bofc_tmp_*`），关闭文档后校验非空、ZIP 完整、`[Content_Types].xml` 及关键 XML 部件，再无覆盖发布。 | GUI / CLI / EXE | 自动化回归已通过 |
+| **取消保护与防卡死** | 点击“停止转换”后立即触发多检查点取消，不再处理后续原件并清理临时目录；运行期间锁定配置和语言菜单；关闭窗口时非阻塞等待清理完毕。 | GUI / EXE | 真实 Tkinter 测试已通过 |
+| **Office / WPS 实例隔离** | 优先用 `DispatchEx` 创建独立实例；若检测到已有打开的办公软件或无法确认独享，立即停止并提示保存关闭后重试，**绝不关闭你正在编辑的文档**。 | GUI / CLI / EXE | 已实测（WPS 常驻环境） |
+| **保留原始时间戳** | 可选将原文件的创建、访问、修改时间同步到转换后的新文件。 | GUI / CLI / EXE | 已实测（WPS 环境） |
+| **中英双语界面** | 菜单栏可随时切换「中文 / English」（默认中文），实时显示进度条、统计数字（可转换/已转换/跳过/冲突/错误/归档失败）和可保存的日志。 | GUI / EXE | 自动化回归已通过 |
+| **本地 Markdown 批量导出（v2.2.0）** | 可选调用微软 **MarkItDown**（纯本地离线、禁用外部插件），导出 `Markdown/子目录/合同.doc.md` 避免同名冲突；自动生成 JSON/CSV 导出清单；空文本标记为“待检查”。 | GUI 勾选 / CLI `--markdown`、`--markdown-only` | 已实测（合成 DOCX/XLSX） |
+| **LibreOffice 后端扩展（v2.3.0）** | 可选调用系统安装的 LibreOffice（`soffice`），将 `.doc`/`.wps` → `.docx`，`.xls`/`.et` → `.xlsx`，`.ppt`/`.dps` → `.pptx`；独立临时配置目录 + 超时仅杀本任务子进程。 | CLI `--engine libreoffice` | 实验性（模拟测试通过，未实机测 LibreOffice） |
 
-### 运行方式
+### 快速使用
+
+#### 1. 普通用户（推荐，直接双击）
+1. 下载 [OfficeConverter_v2.3.0.exe](https://github.com/EatWorld/BatchOfficeFormatConverter/releases/download/v2.3.0/OfficeConverter_v2.3.0.exe) 并双击打开。
+2. 点击 **浏览** 选择要转换的文件夹。
+3. 默认选项即可安全转换（保留原件、保留时间戳）。
+   - 如需把原件移到「旧格式文件」备份文件夹，勾选对应选项。
+   - 如需转换后删除原件，勾选后启动前会弹出二次确认（含宏文档转换可能丢失宏，删除不可撤销）。
+4. 点击 **开始转换**；随时可点击 **停止转换**。
+
+#### 2. 使用 Python 源码运行
 ```bash
-# 安装依赖
+# 基础依赖
 pip install pywin32
 
-# 推荐：运行 v2.1.1 GUI 主程序（支持带空格和中文路径）
+# 启动 v2.3 GUI 主程序（支持含空格和中文路径）
 python office_converter_gui-V2.1.py
-# 或双击 Windows 批处理启动器
+# 或直接双击
 启动GUI转换工具.bat
 
-# 兼容旧版 GUI（v2.0）
+# 启动旧版 v2.0 兼容 GUI
 python office_converter_gui.py
+```
 
-# 命令行版本（默认保留原件）
+#### 3. 命令行（CLI）常用示例
+```bash
+# 查看版本号
+python office_converter.py --version
+
+# 默认转换（保留原件）
 python office_converter.py --dir "你的目录"
-# 显式开启归档（保留相对目录）
+
+# 转换并按相对目录归档原件
 python office_converter.py --dir "你的目录" --archive
-# 可选：导出本地 Markdown（需 pip install "markitdown[docx,xls,xlsx]"）
+
+# 【v2.2】导出本地 Markdown（需先安装可选依赖）
+pip install "markitdown[docx,xls,xlsx]"
+# 升级 Office 格式同时导出 Markdown
 python office_converter.py --dir "你的目录" --markdown
-# 仅导出 Markdown（不移动原件、不发布新 Office 文件）
+# 仅导出 Markdown（不移动原件、不生成新 Office 文件）
 python office_converter.py --dir "你的目录" --markdown-only
 
-# 可选（实验性）：使用系统安装的 LibreOffice 转换 .wps/.et/.dps/.ppt
+# 【v2.3 实验性】用 LibreOffice 转换 .wps / .et / .dps / .ppt
 python office_converter.py --dir "你的目录" --engine libreoffice
-# 显式指定 soffice 路径
+# 如果未加入 PATH，可显式指定路径
 python office_converter.py --dir "你的目录" --engine libreoffice --soffice "C:\Program Files\LibreOffice\program\soffice.exe"
-
-# 查看版本
-python office_converter.py --version
 ```
 
-### 测试
+### 版本历史与下载
+- **[v2.3.0](https://github.com/EatWorld/BatchOfficeFormatConverter/releases/tag/v2.3.0)**（最新）：新增可选 LibreOffice 后端（支持 `.wps`/`.et`/`.dps`/`.ppt`），汇总 `v2.1.1` + `v2.2.0` 全部功能。
+- **[v2.2.0](https://github.com/EatWorld/BatchOfficeFormatConverter/releases/tag/v2.2.0)**：新增基于微软 MarkItDown 的可选本地 Markdown 批量导出与清单。
+- **`v2.1.1`**（Tag）：原件安全保护、多点取消、语言切换修复、COM 实例隔离。
+- 详细变更记录见 [CHANGELOG.md](CHANGELOG.md)。
+
+### 已知限制与注意事项
+- **Markdown 不能替代原件**：实测 `markitdown 0.1.10` + `pandas 2.2.3` 导出表格时，纯数字前导零（如 `001`）可能被转为 `1`；空文档或纯图片扫描件会被标记为 `needs_review`（待检查）。
+- **LibreOffice 后端为实验性**：本机尚未安装 LibreOffice，当前通过 8 项模拟测试验证流程；正式批量使用前建议先用副本测试。
+- **Microsoft Office 实机验证**：当前真实转换在 WPS 后台常驻环境通过；Microsoft Office 环境欢迎反馈实测结果。
+- **宏文档风险**：转换后的 `.docx`/`.xlsx` 不保留 VBA 宏，重要含宏文件请保留原件。
+- **EXE 与 Markdown**：为保持 EXE 轻量（约 14.5 MB），未把 `markitdown` / `onnxruntime` / `pandas` 打进 EXE；需要 Markdown 导出功能请用 Python 源码安装可选依赖运行。
+
+### 自动化测试
 ```bash
-# 自动化回归测试（使用临时目录与模拟 COM，不接触真实文档）
-python -m unittest discover -s tests -p "test_p0_*.py" -v
+# 运行全部 53 项自动化测试（使用临时目录和模拟对象，不接触真实文档）
+python -m unittest discover -s tests -p "test_*.py" -v
 
-# 手动实机转换验证（请先关闭所有已打开的 WPS/Office 窗口）
+# 手动实机 DOC/XLS 转换验证（请先保存并关闭已打开的 Office/WPS）
 python tests/manual_live_conversion_test.py
-```
-
-### 文件结构
-```text
-BatchOfficeFormatConverter/
-├── office_converter_gui-V2.1.py      # GUI 主程序（推荐）
-├── office_converter_gui.py           # GUI 兼容旧版（v2.0）
-├── office_converter.py               # 命令行版本
-├── office_safety.py                  # 共享安全保护、扫描、临时发布、归档与 COM 隔离模块
-├── tests/
-│   ├── test_p0_safety.py             # 原件安全、取消与配置快照测试
-│   ├── test_p0_gui_tk.py             # 真实 Tkinter 交互回归测试
-│   ├── test_p0_com_isolation.py      # COM 实例隔离与共享实例零调用测试
-│   └── manual_live_conversion_test.py # 独立手动实机验证脚本
-├── 启动GUI转换工具.bat               # Windows 启动脚本
-├── CHANGELOG.md                      # 中英双语更新日志
-└── README.md                         # 说明文档
 ```
 
 ---
@@ -91,56 +102,37 @@ BatchOfficeFormatConverter/
 ## English
 
 ### Overview
-A lightweight Windows desktop utility (Python + Tkinter GUI and CLI) that recursively converts legacy Microsoft Office files (`.doc`, `.xls`) into modern Open XML formats (`.docx`, `.xlsx`). It supports bilingual UI (Chinese default / English), real-time progress tracking, and strict original-file safety guarantees.
+A lightweight, offline Windows utility (Tkinter GUI, CLI, and standalone EXE) for batch-converting legacy Office files (`.doc`, `.xls`) into modern Open XML formats (`.docx`, `.xlsx`). It **keeps original files untouched by default**, prevents overwriting existing targets, and is safe to re-run on the same folder.
 
-**Current version**: `v2.3.0` (Original Safety + Optional Local Markdown Export + Optional LibreOffice Backend)
+### Features at a Glance
 
-### Key Features (v2.1.1)
-- **Original File Safety First**:
-  - Defaults to **keeping original files** untouched (no automatic move or delete).
-  - Strictly skips when target already exists — never moves or deletes originals on skip, failure, conflict, or cancellation.
-  - Converts into an isolated same-volume temporary directory (`.bofc_tmp_*`), validates ZIP integrity, `[Content_Types].xml`, and required XML parts (`word/document.xml` / `xl/workbook.xml`), and publishes atomically without overwriting existing targets.
-  - Archives preserve relative directory structure (e.g., `A/contract.doc` and `B/contract.doc` never collide). Archive root cannot equal source root.
-  - Cross-volume archiving verifies both file size and SHA-256 before removing source.
-  - Delete mode (overwrite) requires explicit confirmation before starting.
-- **Cancellation & UI Stability**:
-  - Multi-checkpoint `threading.Event` cancellation prevents original deletion/archiving after stop and cleans up staging directories.
-  - Immutable per-run configuration snapshot prevents UI changes from altering an active job; config controls and the Language menu are disabled while running.
-  - Non-blocking safe window close waits for background cleanup without freezing the UI thread.
-  - All pending Tkinter `after()` timers are cancelled before window destruction.
-- **Office / WPS Instance Isolation**:
-  - Prefers `DispatchEx` to create an isolated COM instance.
-  - If ownership cannot be confirmed (visible window, open documents, or fallback to `Dispatch`), conversion stops immediately with a bilingual prompt — never calling `Open`, `SaveAs`, `Close`, or `Quit` on a user's running session.
+| Feature | Description | Entry | Status |
+|---|---|---|---|
+| **DOC → DOCX / XLS → XLSX** | Recursively scans subfolders; skips `~$` temp files, archive dirs, and existing targets. Works with Microsoft Office and WPS COM. | GUI / CLI / EXE | Live-tested (WPS) |
+| **Original File Safety** | Keeps originals by default. Never moves or deletes originals on skip, failure, conflict, or cancel. Archives preserve relative paths; cross-volume moves verify SHA-256. | GUI / CLI / EXE | Automated tests passing |
+| **Output Integrity Check** | Writes to an isolated same-volume staging directory (`.bofc_tmp_*`), validates ZIP integrity, `[Content_Types].xml`, and core XML parts, then publishes atomically without overwriting. | GUI / CLI / EXE | Automated tests passing |
+| **Cancellation & Stability** | Multi-checkpoint `threading.Event` cancel; locks config & Language menu while running; non-blocking safe close with `after_cancel()` timer cleanup. | GUI / EXE | Real Tkinter tests passing |
+| **Office / WPS Isolation** | Prefers `DispatchEx`. If instance exclusivity cannot be confirmed, immediately aborts that format pass without calling `Open`/`SaveAs`/`Close`/`Quit` on user sessions. | GUI / CLI / EXE | Live-tested (WPS running) |
+| **Preserve Timestamps** | Optionally copies creation, access, and modification timestamps from source files to outputs. | GUI / CLI / EXE | Live-tested (WPS) |
+| **Bilingual UI** | Switch between Chinese (default) and English; shows progress bar, detailed counters, and saveable logs. | GUI / EXE | Automated tests passing |
+| **Local Markdown Export (v2.2.0)** | Optional offline export via Microsoft **MarkItDown** (`enable_plugins=False`). Keeps full original filenames (e.g., `Markdown/A/contract.doc.md`), writes JSON/CSV manifests, flags empty text as `needs_review`. | GUI checkbox / CLI `--markdown`, `--markdown-only` | Live-tested (synthetic DOCX/XLSX) |
+| **LibreOffice Backend (v2.3.0)** | Optional `soffice` backend supporting `.doc`/`.wps` → `.docx`, `.xls`/`.et` → `.xlsx`, `.ppt`/`.dps` → `.pptx` with isolated `UserInstallation` and timeout cleanup. | CLI `--engine libreoffice` | Experimental (mock-tested) |
 
-### Usage
-```bash
-# Install dependency
-pip install pywin32
+### Quick Start
+- **Standalone EXE (no Python required)**: download [`OfficeConverter_v2.3.0.exe`](https://github.com/EatWorld/BatchOfficeFormatConverter/releases/download/v2.3.0/OfficeConverter_v2.3.0.exe) (~14.5 MB).
+- **From source**:
+  ```bash
+  pip install pywin32
+  python office_converter_gui-V2.1.py
+  # Optional Markdown export
+  pip install "markitdown[docx,xls,xlsx]"
+  python office_converter.py --dir "your/folder" --markdown
+  # Optional LibreOffice backend (experimental)
+  python office_converter.py --dir "your/folder" --engine libreoffice
+  ```
 
-# Recommended: launch GUI v2.1.1 (safe with spaces and Unicode paths)
-python office_converter_gui-V2.1.py
-# Or double-click the Windows launcher
-启动GUI转换工具.bat
-
-# Legacy GUI (v2.0)
-python office_converter_gui.py
-
-# CLI (keeps originals by default)
-python office_converter.py --dir "your/folder"
-# Explicitly archive originals while preserving relative paths
-python office_converter.py --dir "your/folder" --archive
-# Show version
-python office_converter.py --version
-```
-
-### Testing
-```bash
-# Automated regression suite (synthetic samples + fake COM, touches no user files)
-python -m unittest discover -s tests -p "test_p0_*.py" -v
-
-# Standalone live conversion verification (close all running Office/WPS windows first)
-python tests/manual_live_conversion_test.py
-```
-
-### License Notice
-Please refer to the repository commit history and author statement before redistributing. Upstream dependencies (`pywin32`, etc.) retain their respective licenses.
+### Known Limitations
+- **Markdown cannot replace originals**: `markitdown 0.1.10` + `pandas 2.2.3` may normalize leading zeros in spreadsheet cells (e.g., `001` → `1`). Empty/image-only files are marked `needs_review`.
+- **LibreOffice backend is experimental** until verified with a real LibreOffice installation.
+- **Standalone EXE excludes optional `markitdown` stack** to stay lightweight (~14.5 MB). Use Python source for Markdown export.
+- See [CHANGELOG.md](CHANGELOG.md) for full release notes.
