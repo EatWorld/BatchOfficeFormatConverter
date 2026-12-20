@@ -47,10 +47,12 @@ def _resolve_archive_mode(source_directory, old_files_path):
     return "archive", old_files_path
 
 
-def convert_doc_to_docx(source_directory, old_files_path=None):
+def convert_doc_to_docx(source_directory, old_files_path=None, *, fresh_outputs=None, excluded_extra=None):
     print("开始处理 DOC 文件...")
     mode, archive_root = _resolve_archive_mode(source_directory, old_files_path)
     excluded_dirs = [archive_root] if archive_root else [os.path.join(source_directory, DEFAULT_ARCHIVE_DIR_NAME)]
+    if excluded_extra:
+        excluded_dirs.extend(excluded_extra)
     targets = scan_convertible_files(source_directory, include_doc=True, include_xls=False, excluded_dirs=excluded_dirs)
     stats = {"converted": 0, "skipped": 0, "errors": 0, "conflicts": 0, "archive_errors": 0}
     if not targets:
@@ -120,6 +122,8 @@ def convert_doc_to_docx(source_directory, old_files_path=None):
                 converted_ok = True
                 published_ok = True
                 stats["converted"] += 1
+                if fresh_outputs is not None:
+                    fresh_outputs[os.path.normpath(doc_file_path)] = os.path.normpath(docx_file_path)
                 print(f"转换成功: {docx_file_path}")
                 set_file_times(docx_file_path, doc_file_path)
 
@@ -174,10 +178,12 @@ def convert_doc_to_docx(source_directory, old_files_path=None):
     return stats
 
 
-def convert_xls_to_xlsx(source_directory, old_files_path=None):
+def convert_xls_to_xlsx(source_directory, old_files_path=None, *, fresh_outputs=None, excluded_extra=None):
     print("开始处理 XLS 文件...")
     mode, archive_root = _resolve_archive_mode(source_directory, old_files_path)
     excluded_dirs = [archive_root] if archive_root else [os.path.join(source_directory, DEFAULT_ARCHIVE_DIR_NAME)]
+    if excluded_extra:
+        excluded_dirs.extend(excluded_extra)
     targets = scan_convertible_files(source_directory, include_doc=False, include_xls=True, excluded_dirs=excluded_dirs)
     stats = {"converted": 0, "skipped": 0, "errors": 0, "conflicts": 0, "archive_errors": 0}
     if not targets:
@@ -265,6 +271,8 @@ def convert_xls_to_xlsx(source_directory, old_files_path=None):
                 converted_ok = True
                 published_ok = True
                 stats["converted"] += 1
+                if fresh_outputs is not None:
+                    fresh_outputs[os.path.normpath(xls_file_path)] = os.path.normpath(xlsx_file_path)
                 print(f"转换成功: {xlsx_file_path}")
                 set_file_times(xlsx_file_path, xls_file_path)
 
@@ -318,12 +326,204 @@ def convert_xls_to_xlsx(source_directory, old_files_path=None):
     return stats
 
 
+def export_markdown_batch(
+    source_directory,
+    markdown_root=None,
+    *,
+    only_markdown=False,
+    fresh_outputs=None,
+    excluded_dirs=None,
+    converter=None,
+    log_fn=print,
+):
+    """批量导出本地 Markdown（仅在显式启用时调用，绝不自动移动/删除原件）。"""
+    from markdown_exporter import (
+        DEFAULT_MARKDOWN_DIR_NAME,
+        export_file_to_markdown,
+        get_missing_dependency_message,
+        is_markitdown_available,
+        make_manifest_record,
+        scan_markdown_sources,
+        write_manifest_files,
+    )
+
+    md_root = os.path.abspath(markdown_root) if markdown_root else os.path.join(source_directory, DEFAULT_MARKDOWN_DIR_NAME)
+    if converter is None and not is_markitdown_available():
+        log_fn(f"警告: {get_missing_dependency_message()}")
+        return {"exported": 0, "skipped": 0, "needs_review": 0, "failed": 0, "missing_dependency": 1, "records": [], "manifest": ()}
+
+    excluded = list(excluded_dirs or [])
+    excluded.append(os.path.join(source_directory, DEFAULT_ARCHIVE_DIR_NAME))
+    excluded.append(md_root)
+    items = scan_markdown_sources(source_directory, excluded_dirs=excluded)
+    fresh = {os.path.normpath(k): os.path.normpath(v) for k, v in (fresh_outputs or {}).items()}
+
+    records = []
+    word_app = None
+    owns_word = False
+    com_inited = False
+
+    def _ensure_word():
+        nonlocal word_app, owns_word, com_inited
+        if word_app is not None:
+            return word_app, owns_word
+        import pythoncom
+        import win32com.client
+
+        pythoncom.CoInitializeEx(pythoncom.COINIT_APARTMENTTHREADED)
+        com_inited = True
+        word_app, owns_word = create_isolated_office_app(win32com.client, "Word.Application", log_fn=log_fn)
+        if not owns_word:
+            return None, False
+        word_app.Visible = False
+        word_app.DisplayAlerts = 0
+        return word_app, True
+
+    try:
+        for kind, src_path in items:
+            norm_src = os.path.normpath(src_path)
+            if kind == "doc":
+                if norm_src in fresh:
+                    rec = export_file_to_markdown(
+                        fresh[norm_src],
+                        source_directory,
+                        original_src_path=norm_src,
+                        markdown_root=md_root,
+                        converter=converter,
+                    )
+                    rec["office_status"] = "converted"
+                    records.append(rec)
+                elif only_markdown:
+                    app, ok = _ensure_word()
+                    if not ok:
+                        records.append(
+                            make_manifest_record(
+                                source_dir=source_directory,
+                                src_path=norm_src,
+                                office_status="blocked_shared_instance",
+                                markdown_status="failed",
+                                error="无法确认 Word/WPS 实例独享，无法为 DOC 生成临时 DOCX",
+                            )
+                        )
+                        continue
+                    staging_dir = None
+                    doc = None
+                    try:
+                        tmp_docx_name = os.path.splitext(norm_src)[0] + ".docx"
+                        staging_dir, staged_docx = create_staging_dir(tmp_docx_name)
+                        doc = app.Documents.Open(norm_src, ReadOnly=True, PasswordDocument="")
+                        doc.SaveAs2(staged_docx, FileFormat=12)
+                        doc.Close(SaveChanges=0)
+                        doc = None
+                        valid, reason = validate_ooxml_file(staged_docx, "doc")
+                        if not valid:
+                            records.append(
+                                make_manifest_record(
+                                    source_dir=source_directory,
+                                    src_path=norm_src,
+                                    office_status="failed",
+                                    markdown_status="failed",
+                                    error=f"临时 DOCX 校验失败: {reason}",
+                                )
+                            )
+                            continue
+                        rec = export_file_to_markdown(
+                            staged_docx,
+                            source_directory,
+                            original_src_path=norm_src,
+                            markdown_root=md_root,
+                            converter=converter,
+                        )
+                        rec["office_status"] = "temp_converted"
+                        records.append(rec)
+                    except Exception as e:
+                        records.append(
+                            make_manifest_record(
+                                source_dir=source_directory,
+                                src_path=norm_src,
+                                office_status="failed",
+                                markdown_status="failed",
+                                error=str(e),
+                            )
+                        )
+                    finally:
+                        if doc:
+                            try:
+                                doc.Close(SaveChanges=0)
+                            except Exception:
+                                pass
+                        if staging_dir:
+                            cleanup_staging_dir(staging_dir)
+                else:
+                    # 严格禁止将来源不明的旧 DOCX 作为本次中间文件
+                    records.append(
+                        make_manifest_record(
+                            source_dir=source_directory,
+                            src_path=norm_src,
+                            office_status="skipped_existing_or_failed",
+                            markdown_status="skipped_no_fresh_output",
+                            error="未产生本次已验证 DOCX，不使用来源不明的旧目标文件",
+                        )
+                    )
+            elif kind == "xls":
+                target_for_md = fresh.get(norm_src, norm_src)
+                office_st = "converted" if norm_src in fresh else "skipped"
+                rec = export_file_to_markdown(
+                    target_for_md,
+                    source_directory,
+                    original_src_path=norm_src,
+                    markdown_root=md_root,
+                    converter=converter,
+                )
+                rec["office_status"] = office_st
+                records.append(rec)
+            else:
+                # docx / xlsx 直接提取
+                rec = export_file_to_markdown(
+                    norm_src,
+                    source_directory,
+                    original_src_path=norm_src,
+                    markdown_root=md_root,
+                    converter=converter,
+                )
+                rec["office_status"] = "skipped_modern_format"
+                records.append(rec)
+    finally:
+        if word_app is not None:
+            safe_quit_office_app(word_app, owns_word, prog_id="Word.Application", log_fn=log_fn)
+        if com_inited:
+            try:
+                import pythoncom
+                pythoncom.CoUninitialize()
+            except Exception:
+                pass
+
+    manifest_paths = write_manifest_files(records, md_root) if records else ()
+    summary = {
+        "exported": sum(1 for r in records if r["markdown_status"] == "exported"),
+        "skipped": sum(1 for r in records if str(r["markdown_status"]).startswith("skipped")),
+        "needs_review": sum(1 for r in records if r["markdown_status"] == "needs_review"),
+        "failed": sum(1 for r in records if r["markdown_status"] in ("failed", "missing_dependency")),
+        "missing_dependency": sum(1 for r in records if r["markdown_status"] == "missing_dependency"),
+        "records": records,
+        "manifest": manifest_paths,
+    }
+    log_fn(
+        f"Markdown 导出汇总：成功 {summary['exported']} | 跳过 {summary['skipped']} | "
+        f"待检查 {summary['needs_review']} | 失败 {summary['failed']}"
+    )
+    return summary
+
+
 def main():
     parser = argparse.ArgumentParser(description=f"批量将 DOC/XLS 转换为 DOCX/XLSX v{APP_VERSION}（默认保留原件）")
     parser.add_argument("--version", action="version", version=f"BatchOfficeFormatConverter v{APP_VERSION}")
     parser.add_argument("--dir", dest="source_dir", default=os.path.dirname(os.path.abspath(__file__)), help="待转换目录路径")
     parser.add_argument("--archive", action="store_true", help="将本次成功转换并校验发布的原件归档（保留相对目录）")
     parser.add_argument("--archive-dir", default=None, help="自定义归档根目录（需配合 --archive 使用，不能与输入目录相同）")
+    parser.add_argument("--markdown", action="store_true", help="升级 Office 格式的同时导出本地 Markdown（需 markitdown）")
+    parser.add_argument("--markdown-only", action="store_true", help="仅导出本地 Markdown，不发布 DOCX/XLSX 且不移动原件")
+    parser.add_argument("--markdown-dir", default=None, help="自定义 Markdown 输出目录（默认为 <输入目录>/Markdown）")
     args = parser.parse_args()
 
     source_dir = os.path.abspath(args.source_dir)
@@ -332,6 +532,14 @@ def main():
         return 1
 
     print(f"将在以下目录执行操作: {source_dir}")
+    if args.markdown_only:
+        export_markdown_batch(
+            source_dir,
+            markdown_root=args.markdown_dir,
+            only_markdown=True,
+        )
+        return 0
+
     old_files_destination = None
     if args.archive:
         if args.archive_dir:
@@ -349,8 +557,10 @@ def main():
     else:
         print("原件策略：默认保留原件（如需归档请加 --archive）。")
 
-    doc_stats = convert_doc_to_docx(source_dir, old_files_destination)
-    xls_stats = convert_xls_to_xlsx(source_dir, old_files_destination)
+    fresh_outputs = {} if args.markdown else None
+    excluded_extra = [os.path.abspath(args.markdown_dir)] if args.markdown_dir else None
+    doc_stats = convert_doc_to_docx(source_dir, old_files_destination, fresh_outputs=fresh_outputs, excluded_extra=excluded_extra)
+    xls_stats = convert_xls_to_xlsx(source_dir, old_files_destination, fresh_outputs=fresh_outputs, excluded_extra=excluded_extra)
     print(
         f"汇总：成功 {doc_stats['converted'] + xls_stats['converted']} | "
         f"跳过 {doc_stats['skipped'] + xls_stats['skipped']} | "
@@ -358,6 +568,14 @@ def main():
         f"转换错误 {doc_stats['errors'] + xls_stats['errors']} | "
         f"归档失败 {doc_stats['archive_errors'] + xls_stats['archive_errors']}"
     )
+    if args.markdown:
+        export_markdown_batch(
+            source_dir,
+            markdown_root=args.markdown_dir,
+            only_markdown=False,
+            fresh_outputs=fresh_outputs,
+            excluded_dirs=[old_files_destination] if old_files_destination else None,
+        )
     return 0
 
 

@@ -14,7 +14,7 @@ import time
 from typing import Optional, Tuple
 import zipfile
 
-APP_VERSION = "2.1.1"
+APP_VERSION = "2.2.0"
 TEMP_DIR_PREFIX = ".bofc_tmp_"
 DEFAULT_ARCHIVE_DIR_NAME = "旧格式文件"
 
@@ -30,6 +30,9 @@ class ConversionConfig:
     original_mode: str = "keep"  # 'keep' | 'archive' | 'delete'
     archive_dir: Optional[str] = None
     excluded_dirs: Tuple[str, ...] = ()
+    export_markdown: bool = False
+    markdown_only: bool = False
+    markdown_dir: Optional[str] = None
 
 
 def _norm_real(path):

@@ -1,5 +1,25 @@
 # 更新日志 / Changelog
 
+## v2.2.0 — 可选本地 Markdown 批量导出 / Optional Local Markdown Export
+
+### 中文说明
+- 新增 `markdown_exporter.py`，通过公开 API 调用微软 **MarkItDown**（`MarkItDown(enable_plugins=False).convert_local(str(path)).text_content`），纯本地离线运行、不启用外部插件。
+- 惰性导入可选依赖 `markitdown[docx,xls,xlsx]`：普通 Office 格式转换零额外依赖，未安装时给出明确安装提示且不影响基础功能。
+- 导出路径保留完整原文件名（例如 `Markdown/甲/合同.doc.md`、`Markdown/甲/合同.xls.md`），避免同名不同扩展名冲突；已存在目标严格跳过不覆盖。
+- CLI 新增 `--markdown`、`--markdown-only`、`--markdown-dir`；主 GUI 新增默认关闭的「同时导出 Markdown（可选）」复选框并纳入不可变任务配置快照。
+- 导出结束后生成 `markdown_manifest.json` 与 `markdown_manifest.csv` 清单，记录相对路径、引擎、Office 状态、Markdown 状态、原件状态、字符数、输出路径及错误原因；空文本（含 `markitdown 0.1.10` 对空 DOCX 返回的 `"b''"`）标记为 `needs_review`（待检查）。
+- **已知限制**：实测 `markitdown 0.1.10` + `pandas 2.2.3` 导出 Excel 时，纯数字前导零（如 `001`）可能被转为 `1`；Markdown 仅供检索/阅读，不可替代原件。
+
+### English
+- Added `markdown_exporter.py` calling Microsoft **MarkItDown** public API (`MarkItDown(enable_plugins=False).convert_local(str(path)).text_content`) strictly offline with plugins disabled.
+- Lazy-imports optional dependency `markitdown[docx,xls,xlsx]`: normal Office conversion requires zero extra packages and reports a clear install hint when missing.
+- Preserves full original filenames (e.g., `Markdown/A/contract.doc.md`, `Markdown/A/contract.xls.md`) to prevent collisions; never overwrites existing Markdown files.
+- Added CLI flags `--markdown`, `--markdown-only`, `--markdown-dir`, and a default-OFF GUI checkbox `Also Export Markdown (Optional)` wired into `ConversionConfig`.
+- Generates `markdown_manifest.json` and `markdown_manifest.csv` manifests; marks empty text (including the literal `"b''"` returned by `markitdown 0.1.10` for empty DOCX) as `needs_review`.
+- **Known limitation**: under `markitdown 0.1.10` + `pandas 2.2.3`, leading zeros in spreadsheet cells (e.g., `001`) may be normalized to `1`; Markdown is for reading/search only and cannot replace originals.
+
+---
+
 ## v2.1.1 — P0 原件安全保护与稳定性修复 / Original Safety & Stability
 
 ### 中文说明

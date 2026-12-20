@@ -69,6 +69,7 @@ class OfficeConverterGUI:
         self.custom_archive_dir = tk.StringVar()
         self.use_custom_archive = tk.BooleanVar(value=False)
         self.overwrite_original = tk.BooleanVar(value=False)
+        self.export_markdown = tk.BooleanVar(value=False)
         self.language = tk.StringVar(value="中文")
         
         # 初始化队列
@@ -667,7 +668,10 @@ https://github.com/EatWorld/BatchOfficeFormatConverter
         convert_row2.pack(fill="x", pady=2)
         
         timestamp_cb = self.create_modern_checkbox(convert_row2, "保留原始时间戳", self.preserve_timestamps)
-        timestamp_cb.pack(side="left", padx=(0, 0))
+        timestamp_cb.pack(side="left", padx=(0, 20))
+
+        md_cb = self.create_modern_checkbox(convert_row2, "同时导出 Markdown（可选）", self.export_markdown)
+        md_cb.pack(side="left")
         
         # 分隔线
         separator = tk.Frame(options_frame, height=1, bg=COLORS['border'])
@@ -854,7 +858,10 @@ https://github.com/EatWorld/BatchOfficeFormatConverter
         convert_row2.pack(fill="x", pady=2)
         
         timestamp_cb = self.create_modern_checkbox(convert_row2, "Preserve Original Timestamps", self.preserve_timestamps)
-        timestamp_cb.pack(side="left", padx=(0, 0))
+        timestamp_cb.pack(side="left", padx=(0, 20))
+
+        md_cb = self.create_modern_checkbox(convert_row2, "Also Export Markdown (Optional)", self.export_markdown)
+        md_cb.pack(side="left")
         
         # Separator
         separator = tk.Frame(options_frame, height=1, bg=COLORS['border'])
@@ -1574,6 +1581,9 @@ https://github.com/EatWorld/BatchOfficeFormatConverter
                 original_mode=cfg.original_mode if (cfg.original_mode != "archive" or old_files_path) else "keep",
                 archive_dir=old_files_path,
                 excluded_dirs=cfg.excluded_dirs,
+                export_markdown=cfg.export_markdown,
+                markdown_only=cfg.markdown_only,
+                markdown_dir=cfg.markdown_dir,
             )
 
             # 统计文件数量（使用与执行相同的快照配置）
@@ -1582,6 +1592,7 @@ https://github.com/EatWorld/BatchOfficeFormatConverter
             self.update_stats()
 
             current_file = 0
+            fresh_outputs = {} if effective_cfg.export_markdown else None
 
             if effective_cfg.convert_doc and not self._is_cancelled():
                 current_file = self.convert_doc_files(
@@ -1589,6 +1600,7 @@ https://github.com/EatWorld/BatchOfficeFormatConverter
                     effective_cfg.archive_dir,
                     current_file,
                     config=effective_cfg,
+                    fresh_outputs=fresh_outputs,
                 )
 
             if effective_cfg.convert_xls and not self._is_cancelled():
@@ -1597,6 +1609,19 @@ https://github.com/EatWorld/BatchOfficeFormatConverter
                     effective_cfg.archive_dir,
                     current_file,
                     config=effective_cfg,
+                    fresh_outputs=fresh_outputs,
+                )
+
+            if effective_cfg.export_markdown and not self._is_cancelled():
+                from office_converter import export_markdown_batch
+
+                export_markdown_batch(
+                    effective_cfg.source_dir,
+                    markdown_root=effective_cfg.markdown_dir,
+                    only_markdown=False,
+                    fresh_outputs=fresh_outputs,
+                    excluded_dirs=effective_cfg.excluded_dirs,
+                    log_fn=self.log_message,
                 )
 
             if not self._is_cancelled():
@@ -1646,6 +1671,11 @@ https://github.com/EatWorld/BatchOfficeFormatConverter
         if resolved_archive:
             excluded.append(resolved_archive)
 
+        export_md = bool(self.export_markdown.get()) if hasattr(self, "export_markdown") else False
+        md_dir = os.path.join(src, "Markdown") if (export_md and src) else None
+        if md_dir:
+            excluded.append(md_dir)
+
         return ConversionConfig(
             source_dir=src,
             convert_doc=bool(self.convert_doc.get()),
@@ -1654,6 +1684,8 @@ https://github.com/EatWorld/BatchOfficeFormatConverter
             original_mode=mode,
             archive_dir=resolved_archive,
             excluded_dirs=tuple(excluded),
+            export_markdown=export_md,
+            markdown_dir=md_dir,
         )
 
     def _get_original_handling_mode(self):
@@ -1718,7 +1750,7 @@ https://github.com/EatWorld/BatchOfficeFormatConverter
             return
         set_file_times_safe(target_path, source_path, log_fn=self.log_message)
 
-    def convert_doc_files(self, source_directory, old_files_path, current_file, config=None):
+    def convert_doc_files(self, source_directory, old_files_path, current_file, config=None, fresh_outputs=None):
         if self._is_cancelled():
             return current_file
 
@@ -1828,6 +1860,8 @@ https://github.com/EatWorld/BatchOfficeFormatConverter
 
                     converted_ok = True
                     published_ok = True
+                    if fresh_outputs is not None:
+                        fresh_outputs[os.path.normpath(doc_file_path)] = os.path.normpath(docx_file_path)
                     self.log_message(f"转换成功: {docx_file_path}")
                     self.set_file_times(docx_file_path, doc_file_path, preserve_timestamps=preserve_ts)
                     self.converted_files += 1
@@ -1889,7 +1923,7 @@ https://github.com/EatWorld/BatchOfficeFormatConverter
 
         return current_file
 
-    def convert_xls_files(self, source_directory, old_files_path, current_file, config=None):
+    def convert_xls_files(self, source_directory, old_files_path, current_file, config=None, fresh_outputs=None):
         if self._is_cancelled():
             return current_file
 
@@ -2013,6 +2047,8 @@ https://github.com/EatWorld/BatchOfficeFormatConverter
 
                     converted_ok = True
                     published_ok = True
+                    if fresh_outputs is not None:
+                        fresh_outputs[os.path.normpath(xls_file_path)] = os.path.normpath(xlsx_file_path)
                     self.log_message(f"转换成功: {xlsx_file_path}")
                     self.set_file_times(xlsx_file_path, xls_file_path, preserve_timestamps=preserve_ts)
                     self.converted_files += 1
